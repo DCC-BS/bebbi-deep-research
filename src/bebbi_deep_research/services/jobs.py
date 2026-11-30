@@ -16,9 +16,11 @@ from structlog.contextvars import bind_contextvars, bound_contextvars
 from bebbi_deep_research.engine import LLM, ResearchAgent, Tools
 from bebbi_deep_research.engine.config import MIX
 from bebbi_deep_research.engine.llm import LlmSettings, llm_limiter
+from bebbi_deep_research.engine.pii import Gliner
 from bebbi_deep_research.services.db import DB
 from bebbi_deep_research.services.own_sources import to_engine, without_texts
 from bebbi_deep_research.services.policy import describe_error, in_window, runs_by_day
+from bebbi_deep_research.services.privacy import blocked_note, blocked_stats, make_gate, pii_settings
 from bebbi_deep_research.services.report import (
     build_sources,
     fit_delivery,
@@ -52,8 +54,12 @@ def make_agent_factory(cfg, settings: AppConfig) -> Callable[..., ResearchAgent]
 
     "{job}" in the LLM and search keys is replaced by the job id (gateway metering). All agents of the factory share
     one limiter, so the process sends at most ``RA_LLM_CONCURRENCY`` requests to the LLM endpoint at a time.
+    Every agent gets its own personal-data gate (engine/pii.py) on one shared GLiNER client.
     """
     limiter = llm_limiter(settings.llm_concurrency)
+    gliner = Gliner(pii_settings(settings))
+    if settings.pii_enabled and not settings.pii_gliner_url:
+        logger.error("RA_PII_GLINER_URL not set: every search, fetch and MCP call is blocked (RA_PII_FAIL_CLOSED)")
 
     def make_agent(job_id: str, on_event=None) -> ResearchAgent:
         llm = LLM(
@@ -76,6 +82,7 @@ def make_agent_factory(cfg, settings: AppConfig) -> Callable[..., ResearchAgent]
             search_key=settings.search_key.replace("{job}", job_id),
             firecrawl_url=settings.firecrawl_url,
             firecrawl_key=settings.firecrawl_key,
+            gate=make_gate(gliner),
         )
         return ResearchAgent(cfg, llm, tools, on_event=on_event)
 
@@ -378,6 +385,7 @@ class JobRunner:
             logger.info("job started", preset=job["preset"], depth=job["depth"])
             agent = self.make_agent(job_id, on_event)
             own = to_engine(json.loads(job.get("own_sources") or "null"), self.settings, self.http_factory)
+            own_only = bool((json.loads(job.get("privacy") or "null") or {}).get("own_only"))
             async with asyncio.timeout(self.settings.job_timeout_seconds):
                 res = await agent.run(
                     job["task"],
@@ -385,8 +393,12 @@ class JobRunner:
                     job["depth"],
                     plan=json.loads(job["plan"]),
                     **({"own": own} if own else {}),
+                    **({"own_only": True} if own_only else {}),
                 )
-            stats = {**res.stats, "usage": res.usage}
+            gate = getattr(getattr(agent, "tools", None), "gate", None)
+            if note := blocked_note(gate):  # the report says what was not sent because of personal data
+                res.report = f"{res.report.rstrip()}\n\n{note}\n"
+            stats = {**res.stats, **blocked_stats(gate), "usage": res.usage}
             if not await self.db.execute(
                 "update jobs set status='done', finished=:t, report=:r, stats=:s, evidence=:e, own_sources=:os "
                 "where " + guard,
@@ -466,13 +478,15 @@ class JobRunner:
             completion_tokens=u.get("completion_tokens"),
             sources=sources,
             delivery=delivery,
+            pii_blocked=sum(stats.get("pii_blocked", {}).values()) + sum(stats.get("pii_unchecked", {}).values()),
         )
 
     def _outcome(self, action: str, job: dict, **fields) -> None:
         """Log the usage event of a finished run: what was researched (preset and its sources) and how it went.
 
         Flat fields only (logging contract): `preset`, `depth`, `engine`, `style` (mixed presets), `web`, `own_mode`,
-        `mcp_servers` ("a+b"), `mcp_count`, `own_files`, `own_collections`, `queued_s`, plus the caller's fields.
+        `own_only` (personal data: documents only), `mcp_servers` ("a+b"), `mcp_count`, `own_files`,
+        `own_collections`, `queued_s`, plus the caller's fields.
         Never raises: telemetry must not change the outcome of a job.
         """
         if self.usage is None:
@@ -491,6 +505,7 @@ class JobRunner:
                 "style": parts[1] if name.startswith(MIX + ":") and len(parts) > 1 else None,
                 "web": getattr(preset, "web", None),
                 "own_mode": getattr(preset, "own_sources", None),
+                "own_only": bool((json.loads(job.get("privacy") or "null") or {}).get("own_only")) or None,
                 "mcp_servers": "+".join(sorted(preset.mcp)) if preset else None,
                 "mcp_count": len(preset.mcp) if preset else None,
                 "own_files": len(own.get("files") or []) if isinstance(own, dict) else 0,

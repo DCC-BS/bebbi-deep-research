@@ -59,6 +59,11 @@ retrieval endpoint, one approved id at a time. Citations show the file name ("Ho
 research (`RA_OWN_MAX_*`); text only: Open WebUI extracts it (Docling with OCR in the Bebbi Bot deployment, so scans arrive as text). Details, access rules and what was verified:
 [docs/integration.md](docs/integration.md#5b-own-sources-uploaded-files-and-knowledge-bases-requirement-a4) and section 7 there.
 
+Personal data: the card asks whether uploaded files hold personal data (yes: documents only; no or pseudonymised with
+Anony-Mate: a GLiNER pre-check, findings shown before queueing), knowledge bases follow their governance declaration,
+and every job checks each search query, fetch URL and MCP call with GLiNER before it leaves (blocked calls are counted
+in the report). See [docs/privacy.md](docs/privacy.md).
+
 ## Quickstart (local)
 
 Tooling: [mise](https://dcc-bs.github.io/documentation/dev-setup/mise.html) (uv, varlock, pass-cli pinned in
@@ -104,6 +109,7 @@ EVAL_ENV=/path/to/deep-research-evaluation/.env scripts/smoke_local.sh   # needs
 
 * [docs/integration.md](docs/integration.md): installing the pipe, valves, admin service account, seeder, fallback, native citations and Word download (section 5a), own sources (5b), upgrade checklist (9)
 * [docs/operations.md](docs/operations.md): all environment variables, night window, scaling, logs, troubleshooting
+* [docs/privacy.md](docs/privacy.md): personal data: the card question, governance of knowledge bases, the file pre-check, the GLiNER gate on every outgoing call
 * [docs/presets.md](docs/presets.md): presets, engines, budgets, adding presets and MCP servers
 * [docs/evaluation.md](docs/evaluation.md): results and decisions of the evaluation
 * [docs/mcp-servers.md](docs/mcp-servers.md): state and needs of the MCP servers; [docs/grossrat-mcp-changes.md](docs/grossrat-mcp-changes.md): requested changes to the Grossrat server

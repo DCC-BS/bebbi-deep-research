@@ -33,7 +33,8 @@ class ResearchAgent:
             concurrency: Sub-questions researched at the same time.
         """
         self.cfg, self.llm, self.tools = cfg, llm, tools
-        self.ctx = EngineContext(cfg, llm, tools, McpPool(cfg), on_event=on_event, concurrency=concurrency)
+        mcp = McpPool(cfg, getattr(tools, "gate", None))  # the MCP calls go through the same personal-data gate
+        self.ctx = EngineContext(cfg, llm, tools, mcp, on_event=on_event, concurrency=concurrency)
         self.chat = ChatTurns(llm, tools)
 
     @property
@@ -65,6 +66,7 @@ class ResearchAgent:
         plan: dict | None = None,
         requirements: str = "",
         own: "O.OwnSources | None" = None,
+        own_only: bool = False,
     ) -> Result:
         """Research a task and return the report with its sources.
 
@@ -75,10 +77,14 @@ class ResearchAgent:
             plan: Approved plan; planned here if missing.
             requirements: Report-format requirements (structure, citation style) only the writer sees.
             own: The user's files and knowledge bases.
+            own_only: Research only the own sources, whatever the preset says (the user's files or a knowledge base
+                hold personal data: no web search, no MCP calls).
         """
         preset, budget = self.cfg.preset(preset_name), self.cfg.budgets[depth]
         if preset is None:
             raise ValueError(f"unknown preset {preset_name!r}")
+        if own_only:
+            preset = dataclasses.replace(preset, own_sources="only")
         self.ctx.own = own_for(own, preset)
         if preset.budget:  # per-preset budget overrides (e.g. more pages for surveys)
             budget = dataclasses.replace(budget, **preset.budget)

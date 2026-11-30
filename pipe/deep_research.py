@@ -121,6 +121,7 @@ def _jpath(path: str, user_id: str) -> str:
 #   open_webui.retrieval.utils.filter_accessible_collections   (Open WebUI's own rule for knowledge bases)
 #   open_webui.models.knowledge.Knowledges.get_knowledge_by_id open_webui.models.models.Models.get_model_by_id
 #   open_webui.config.Config.get("webui.url")
+#   open_webui.internal.db.get_async_db_context              (governance declarations, docs/privacy.md)
 # What the user may read is decided here, inside Open WebUI, as the chat user; the service trusts the result.
 OWN_MAX_FILES = 10
 OWN_MAX_FILE_CHARS = 2_000_000
@@ -176,6 +177,78 @@ async def _owui_model_knowledge(model_id: str) -> list[dict]:
         else None
     ) or []
     return [i for i in items if isinstance(i, dict)]
+
+
+async def _owui_declaration(kb_id: str) -> tuple[str, bool | None]:
+    """The governance declaration of a knowledge base (kdkp-open-web-ui `bebbi_bot_governance`, docs/governance.md).
+
+    Returns ("declared", personal_data), ("undeclared", None), or ("unknown", None) when the governance tables are not
+    there (governance off) or cannot be read; the GOVERNANCE_OFF valve decides then. Read with the governance
+    package's store when it is importable, else from its table `bebbi_bot_gov_declaration` in Open WebUI's database."""
+    from open_webui.internal.db import get_async_db_context
+
+    try:
+        from bebbi_bot_governance import store
+    except ImportError:
+        store = None
+    try:
+        async with get_async_db_context() as session:
+            if store is not None:
+                item = await store.knowledge(session, kb_id)
+                decl = (item or {}).get("declaration")
+                return ("declared", bool(decl["personal_data"])) if decl else ("undeclared", None)
+            from sqlalchemy import text
+
+            row = (
+                await session.execute(
+                    text("SELECT personal_data FROM bebbi_bot_gov_declaration WHERE knowledge_id = :id"), {"id": kb_id}
+                )
+            ).first()
+            return ("declared", bool(row[0])) if row else ("undeclared", None)
+    except Exception as e:  # no governance tables (governance off) or the database refused the read
+        logger.warning("governance declaration not read (%s: %s)", type(e).__name__, str(e)[:200])
+        return "unknown", None
+
+
+async def govern_knowledge(own: dict | None, governance_off: str = "only") -> tuple[dict | None, list[dict]]:
+    """Apply the governance rule to the knowledge bases of `own`.
+
+    Not declared: not usable in Deep Research (dropped, with a note). Declared with personal data: usable, the job
+    runs on own sources only. Declared without personal data: normal. Governance tables missing ("unknown"):
+    `governance_off` decides: "only" (default: usable, documents only), "allow" (normal) or "refuse" (not usable).
+    Returns (own without the refused ones, one record per knowledge base for the privacy decision)."""
+    if not own or not own.get("collections"):
+        return own, []
+    kept, records, notes = [], [], list(own.get("notes", []))
+    for c in own["collections"]:
+        try:
+            state, personal = await _owui_declaration(str(c.get("id") or ""))
+        except Exception:  # not inside Open WebUI
+            state, personal = "unknown", None
+        used = state == "declared" or (state == "unknown" and governance_off != "refuse")
+        if state == "undeclared":
+            notes.append(
+                f"Wissensspeicher «{c['name']}» ist nicht deklariert und kann in Deep Research nicht verwendet werden."
+            )
+        elif not used:
+            notes.append(
+                f"Wissensspeicher «{c['name']}» wird nicht verwendet: die Deklaration kann nicht geprüft werden."
+            )
+        if used:
+            kept.append(c)
+        records.append(
+            {
+                "name": str(c.get("name") or "")[:500],
+                "declaration": state,
+                # unknown under GOVERNANCE_OFF=only counts as personal data (documents only)
+                "personal_data": personal
+                if state == "declared"
+                else (True if state == "unknown" and governance_off == "only" else None),
+                "used": used,
+            }
+        )
+    out = {**own, "collections": kept, "notes": notes}
+    return (out if out["files"] or out["collections"] or out["notes"] else None), records
 
 
 async def _public_base(request, override: str = "") -> str:
@@ -531,7 +604,23 @@ def _plain(value, limit: int = 1000) -> str:
     return _MD_SPECIAL.sub(r"\\\1", " ".join(str(value or "").split())[:limit])
 
 
-def _render_plan(plan: dict, depth: str, own: dict | None = None) -> str:
+def _privacy_lines(privacy: dict | None, own: dict | None) -> list[str]:
+    """The plan line about personal data: documents only and why, or that outgoing calls are checked."""
+    if privacy and privacy.get("own_only"):
+        why = _plain(privacy.get("reason") or "", 300)
+        return [
+            "*Datenschutz:* Es wird nur in Ihren Dokumenten recherchiert, ohne Websuche und Fachdatenbanken"
+            + (f" ({why.rstrip('.')})." if why else ".")
+        ]
+    if own and (own.get("files") or own.get("collections")):
+        return [
+            "*Datenschutz:* Ausgehende Suchanfragen, Seitenabrufe und Datenbankabfragen werden automatisch auf "
+            "Personendaten geprüft; was Personendaten enthält, wird nicht gesendet."
+        ]
+    return []
+
+
+def _render_plan(plan: dict, depth: str, own: dict | None = None, privacy: dict | None = None) -> str:
     lines = [f"**Rechercheplan: {_plain(plan['title'], 200)}**", "", f"*Auftrag:* {_plain(plan['task_core'])}", ""]
     for p in plan["parts"]:
         lines += [
@@ -542,7 +631,7 @@ def _render_plan(plan: dict, depth: str, own: dict | None = None) -> str:
         lines.append("")
     if plan.get("must_name"):
         lines += ["", f"*Muss abgedeckt werden:* {', '.join(_plain(m, 200) for m in plan['must_name'])}"]
-    own_lines = _own_lines(own)
+    own_lines = _own_lines(own) + _privacy_lines(privacy, own)
     if own_lines:
         lines += [""] + [ln + "  " for ln in own_lines[:-1]] + own_lines[-1:]
     lines += ["", f"Tiefe: **{DEPTH_TITLES.get(depth, depth)}**."]
@@ -575,6 +664,36 @@ KB_HOWTO = (
     "gelten für die Nachricht, mit der sie gesendet werden."
 )
 ATTACH_FIRST = "*Es wurde keine Recherche gestartet: {what} {howto}*"
+# The personal-data question of the card (uploaded files only; knowledge bases follow their governance declaration).
+# value, label, description; "personal" makes the research use the documents only (no web search, no MCP call).
+PII_NONE, PII_PSEUDO, PII_PERSONAL = "none", "pseudonymized", "personal"
+PII_CHOICES = [
+    (PII_NONE, "Nein, keine Personendaten", "Websuche und Fachdatenbanken sind erlaubt."),
+    (PII_PSEUDO, "Mit Anony-Mate pseudonymisiert und geprüft", "Websuche und Fachdatenbanken sind erlaubt."),
+    (
+        PII_PERSONAL,
+        "Ja / möchte nicht pseudonymisieren",
+        "Es wird nur in Ihren Dokumenten recherchiert, ohne Websuche und Fachdatenbanken.",
+    ),
+]
+PII_REASONS = {
+    "personal": "Sie haben angegeben, dass die hochgeladenen Dateien Personendaten enthalten",
+    "found": "in den hochgeladenen Dateien wurden Personendaten erkannt",
+    "unavailable": "die hochgeladenen Dateien konnten nicht auf Personendaten geprüft werden",
+    "knowledge": "der Wissensspeicher {names} enthält Personendaten",
+}
+WEB_ON, DOCS_ONLY = "Mit Websuche weiter", "Nur in den Dokumenten recherchieren"
+MAX_SHOWN_FINDINGS = 8
+
+
+def _findings_text(findings: list[dict]) -> str:
+    """ "In Datei «a.pdf» erkannt: Person «Hans Muster», E-Mail-Adresse «…»." for the card, at most 8 findings."""
+    by_file: dict[str, list[str]] = {}
+    for f in findings[:MAX_SHOWN_FINDINGS]:
+        by_file.setdefault(str(f.get("file")), []).append(f"{f.get('label')} «{str(f.get('text'))[:80]}»")
+    parts = [f"In Datei «{name}» erkannt: {', '.join(items)}." for name, items in by_file.items()]
+    more = len(findings) - MAX_SHOWN_FINDINGS
+    return " ".join(parts) + (f" Und {more} weitere." if more > 0 else "")
 
 
 def _yes_no(qid: str, header: str, question: str, yes: str, no: str, recommend_yes: bool) -> tuple[dict, list]:
@@ -624,6 +743,13 @@ def _filter_own(own: dict | None, use: dict | None) -> dict | None:
         "collections": own.get("collections", []) if use.get("kb", True) else [],
     }
     return out if out["files"] or out["collections"] or out.get("notes") else None
+
+
+def _privacy_of(st: dict) -> dict | None:
+    """The privacy record kept in the chat state (the user can edit the marker; the service keeps `own_only` of the
+    draft, and the knowledge bases are checked again on every step)."""
+    value = st.get("privacy")
+    return value if isinstance(value, dict) else None
 
 
 DECISION_STATUS = {  # the user's answer on the plan, as a line of the status trail ("change" shows the request)
@@ -686,6 +812,16 @@ class Pipe:
         OWN_MAX_FILES: int = Field(default=OWN_MAX_FILES, description="files per research")
         OWN_MAX_FILE_CHARS: int = Field(
             default=OWN_MAX_FILE_CHARS, description="extracted text per file sent to the service"
+        )
+        ANONYMATE_URL: str = Field(
+            default="", description="link to Anony-Mate in the personal-data question of the card (empty: no link)"
+        )
+        GOVERNANCE_OFF: str = Field(
+            default="only",
+            description=(
+                "knowledge bases when the governance tables are missing: only (usable, documents only), "
+                "allow (usable, web too) or refuse (not usable)"
+            ),
         )
 
     def __init__(self):
@@ -778,11 +914,19 @@ class Pipe:
 
     async def _own(
         self, request, user: dict, body: dict, files: list, with_text: bool, use: dict | None = None
-    ) -> dict | None:
-        """The chat's files and knowledge bases; `use` (from the card) leaves out files or knowledge bases."""
+    ) -> tuple[dict | None, list[dict]]:
+        """The chat's files and knowledge bases; `use` (from the card) leaves out files or knowledge bases.
+
+        Returns (own sources, knowledge records): knowledge bases without a governance declaration are dropped
+        (`govern_knowledge`), the records say what each declaration was for the privacy decision."""
         if not self.valves.OWN_SOURCES or not (user or {}).get("id"):
-            return None
-        return _filter_own(await self._collect_own(request, user, body, files, with_text), use)
+            return None, []
+        own, records = await govern_knowledge(
+            await self._collect_own(request, user, body, files, with_text), self.valves.GOVERNANCE_OFF
+        )
+        if use and not use.get("kb", True):
+            records = []
+        return _filter_own(own, use), records
 
     async def _collect_own(self, request, user: dict, body: dict, files: list, with_text: bool) -> dict | None:
         return await collect_own_sources(
@@ -895,6 +1039,8 @@ class Pipe:
                 bool(files),
             )
         )
+        if files:
+            asked.append(self._pii_question())
         asked.append(
             _yes_no(
                 "kb",
@@ -969,6 +1115,8 @@ class Pipe:
                 )
             on = {k[4:] for k, v in got.items() if k.startswith("src:") and v}
             own_on = got["files"] or got["kb"]
+            if got.get("pii") == PII_PERSONAL and got["files"]:
+                on = set()  # personal data in the files: documents only
             if on or own_on:
                 break
             first = dict(questions[0])
@@ -988,7 +1136,158 @@ class Pipe:
                 "own_attached": own_on,
             },
         )
-        return res["preset"], res["label"], got["depth"], {"files": got["files"], "kb": got["kb"]}
+        use = {"files": got["files"], "kb": got["kb"], "out": bool(on)}
+        if got["files"] and "pii" in got:
+            use["pii"] = got["pii"]
+        return res["preset"], res["label"], got["depth"], use
+
+    def _pii_question(self) -> tuple[dict, list]:
+        """The card's question whether the uploaded files hold personal data (with the Anony-Mate link)."""
+        link = self.valves.ANONYMATE_URL.strip()
+        items = [
+            (v, label, d + (f" Anony-Mate: {link}" if v == PII_PSEUDO and link else "")) for v, label, d in PII_CHOICES
+        ]
+        question, values = _choice(
+            "pii",
+            "Personendaten",
+            "Enthalten die hochgeladenen Dateien Personendaten? Mit Personendaten wird nur in Ihren Dokumenten "
+            "recherchiert; pseudonymisieren Sie die Dateien sonst vorher mit Anony-Mate"
+            + (f" ({link})" if link else "")
+            + ". Dateien ohne Personendaten werden vor dem Start automatisch geprüft.",
+            items,
+            PII_NONE,
+        )
+        return question, values
+
+    async def _precheck(self, request, user: dict, body: dict, chat_files: list, use: dict | None) -> dict:
+        """Check the uploaded file texts for personal data in the service (GLiNER, `POST /privacy/check`).
+
+        The text is the one the model sees (Open WebUI's extracted `content`, Markdown from Docling for PDF and
+        Word). Returns {"status": "clean" | "found" | "unavailable", "findings": [...], "files": [names]}."""
+        own = _filter_own(await self._collect_own(request, user, body, chat_files, True), use)
+        files = [{"name": f["name"], "text": f.get("text", "")} for f in (own or {}).get("files", [])]
+        if not files:
+            return {"status": "clean", "findings": [], "files": []}
+        try:
+            res = await self._api("POST", "/privacy/check", {"files": files, "user_id": (user or {}).get("id")})
+        except Exception as e:  # an older service, or the service is down: the user decides on the card
+            logger.warning("personal-data pre-check failed (%s: %s)", type(e).__name__, str(e)[:200])
+            res = {}
+        status = res.get("status") if isinstance(res, dict) else None
+        findings = [f for f in (res.get("findings") or []) if isinstance(f, dict)] if status == "found" else []
+        return {
+            "status": status if status in ("clean", "found") else "unavailable",
+            "findings": findings,
+            "files": [f["name"] for f in files],
+        }
+
+    async def _ask_web(self, call, text: str, held=None):
+        """Findings (or a failed check) on the card: continue with web search? True, False, None (no answer), HELD."""
+        seconds = 60 * max(1, self.valves.DECISION_MINUTES)
+        question, values = _choice(
+            "pii_web",
+            "Personendaten",
+            text + " Trotzdem mit Websuche und Fachdatenbanken recherchieren?",
+            [
+                (False, DOCS_ONLY, "Es wird nur in Ihren Dokumenten recherchiert."),
+                (
+                    True,
+                    WEB_ON,
+                    "Suchanfragen, Seitenabrufe und Datenbankabfragen werden geprüft und mit Personendaten "
+                    "nicht gesendet.",
+                ),
+            ],
+            False,
+        )
+        try:
+            res = await _card(
+                call,
+                {
+                    "type": "request:user_input",
+                    "data": {"questions": [question], "allow_other": False, "timeout_ms": seconds * 1000},
+                },
+                seconds + 30,
+                held,
+            )
+        except Exception:
+            return None
+        if res is HELD:
+            return HELD
+        answer = (
+            ((res or {}).get("answers") or {}).get("pii_web")
+            if isinstance(res, dict) and res.get("status") == "answered"
+            else None
+        )
+        index = answer.get("option_index") if isinstance(answer, dict) and answer.get("type") == "option" else None
+        return values[index] if isinstance(index, int) and 0 <= index < len(values) else None
+
+    async def _sends_out(self, preset: str) -> bool:
+        """Does the preset search the web or call MCP servers (a preset model; the card knows it from the answers)?"""
+        try:
+            sel = (await self._api("GET", "/options?preset=" + quote(preset, safe="")))["selected"]
+            return sel.get("own") != "only" and bool(sel.get("web") or sel.get("mcp"))
+        except Exception:  # an older service, or no choices configured: assume it does
+            return True
+
+    async def _privacy(
+        self,
+        call,
+        request,
+        user: dict,
+        body: dict,
+        chat_files: list,
+        own: dict | None,
+        use: dict | None,
+        preset: str,
+        held=None,
+    ):
+        """The personal-data decision of the card for the uploaded files (before the plan; docs/privacy.md).
+
+        "Ja / nicht pseudonymisieren": documents only. "Nein" or "pseudonymisiert" (or no card: a preset model, no
+        browser): GLiNER pre-check of the file texts; findings or a failed check are shown on the card ("continue
+        with web?"); without a card they mean documents only. Returns the privacy record (knowledge bases are added
+        by `_with_knowledge`; {} without files), None when there was no answer, HELD when the user typed a message
+        instead."""
+        files = [f["name"] for f in (own or {}).get("files", [])]
+        if not files:
+            return {}
+        answer = (use or {}).get("pii") or "unasked"
+        privacy = {"answer": answer, "files": files, "precheck": "skipped", "findings": [], "at": time.time()}
+        if answer == PII_PERSONAL:
+            return {**privacy, "own_only": True, "reason": PII_REASONS["personal"]}
+        out = use.get("out", True) if use is not None else await self._sends_out(preset)
+        if not out:  # documents only anyway: nothing leaves the service
+            return privacy
+        check = await self._precheck(request, user, body, chat_files, use)
+        privacy.update(precheck=check["status"], findings=check["findings"][:20])
+        if check["status"] == "clean":
+            return privacy
+        text = (
+            _findings_text(check["findings"])
+            if check["status"] == "found"
+            else "Die hochgeladenen Dateien konnten nicht auf Personendaten geprüft werden."
+        )
+        web = await self._ask_web(call, text, held) if call is not None else False
+        if web is None or web is HELD:
+            return web
+        privacy["continue_with_web"] = web if call is not None else None
+        if not web:
+            privacy.update(own_only=True, reason=PII_REASONS[check["status"]])
+        return privacy
+
+    @staticmethod
+    def _with_knowledge(privacy: dict | None, knowledge: list[dict]) -> dict | None:
+        """The privacy record with the knowledge bases' declarations: one with personal data means documents only."""
+        if not privacy and not knowledge:
+            return None
+        out = {**(privacy or {"answer": "unasked", "files": [], "precheck": "skipped", "findings": []})}
+        out["knowledge"] = knowledge
+        personal = [k["name"] for k in knowledge if k.get("used") and k.get("personal_data")]
+        if personal:
+            names = ", ".join(f"«{n}»" for n in personal)
+            out["own_only"] = True
+            out["reason"] = out.get("reason") or PII_REASONS["knowledge"].format(names=names)
+        return out
 
     async def _decide(self, call, can_change: bool, held=None) -> tuple[str, str]:
         """Ask the user what happens with the plan.
@@ -1117,7 +1416,9 @@ class Pipe:
 
             `shown`: the approved plan as shown; it stays in the message as a collapsed block until the report."""
             use = st.get("use") if isinstance(st.get("use"), dict) else None
-            own = await self._own(__request__, __user__, body, chat_files, with_text=True, use=use)
+            own, knowledge = await self._own(__request__, __user__, body, chat_files, with_text=True, use=use)
+            # the decision of the plan step, with the knowledge bases checked again (the service keeps own_only)
+            privacy = self._with_knowledge(_privacy_of(st), knowledge)
             job = await self._api(
                 "POST",
                 "/jobs",
@@ -1128,6 +1429,7 @@ class Pipe:
                     "message_id": __message_id__,
                     "when": "night",
                     **({"own_sources": own} if own else {}),
+                    **({"privacy": privacy} if privacy else {}),
                 },
             )
             st.clear()
@@ -1152,7 +1454,7 @@ class Pipe:
         async def review(plan: dict, own_info: dict | None, st: dict) -> str:
             """Show the plan and let the user decide in the card: start, change (plan shown again) or discard."""
             while True:
-                shown = _with_preset(_render_plan(plan, st["depth"], own_info), st.get("label", ""))
+                shown = _with_preset(_render_plan(plan, st["depth"], own_info, _privacy_of(st)), st.get("label", ""))
                 if __event_call__ is not None and __event_emitter__:
                     await __event_emitter__(
                         {"type": "replace", "data": {"content": shown}}
@@ -1219,13 +1521,17 @@ class Pipe:
 
             # --- new task (or answers to clarifying questions)
             depth = next((d for d, rx in DEPTH_WORDS.items() if rx.search(text)), self.valves.DEFAULT_DEPTH)
-            own = await self._own(
+            own, knowledge = await self._own(
                 __request__, __user__, body, chat_files, with_text=False
             )  # previews: enough to clarify and plan
+            privacy = None
             if st.get("state") == "clarify":
                 task, depth = st["task"] + "\n\nPräzisierungen: " + text, st.get("depth", depth)
                 use = st.get("use") if isinstance(st.get("use"), dict) else None
                 own = _filter_own(own, use)
+                if use and not use.get("kb", True):
+                    knowledge = []
+                privacy = _privacy_of(st)
                 if choose:  # the preset chosen before the questions (the service refuses an unknown one)
                     preset = st.get("preset") if isinstance(st.get("preset"), str) else self.valves.DEFAULT_PRESET
                     label = st.get("label") if isinstance(st.get("label"), str) else ""
@@ -1262,7 +1568,22 @@ class Pipe:
                         return picked
                     preset, label, depth, use = picked
                     own = _filter_own(own, use)
+                    if use and not use.get("kb", True):
+                        knowledge = []
                     await status(_decision_line(label, depth), done=True)  # the choice stays visible in the trail
+                if own and own.get("files"):
+                    await status("Prüfe die Dateien auf Personendaten")
+                privacy = await self._privacy(
+                    __event_call__, __request__, __user__, body, chat_files, own, use, preset, held
+                )
+                if privacy is HELD or privacy is None:
+                    return "*Keine Antwort zu den Personendaten erhalten, es wurde keine Recherche gestartet. " + (
+                        "Ihre neue Nachricht wird als neue Frage behandelt.*"
+                        if privacy is HELD
+                        else "Stellen Sie die Frage erneut, um neu zu beginnen.*"
+                    )
+                if privacy.get("own_only"):
+                    await status("Nur Dokumente: Personendaten", done=True)
                 if c["questions"]:
                     await status("Rückfragen", done=True)
                     qs = "\n".join(f"{i}. {_plain(q)}" for i, q in enumerate(c["questions"], 1))
@@ -1281,8 +1602,10 @@ class Pipe:
                             "depth": depth,
                             **({"preset": preset, "label": label} if choose else {}),
                             **({"use": use} if use else {}),
+                            **({"privacy": privacy} if privacy else {}),
                         }
                     )
+            privacy = self._with_knowledge(privacy, knowledge)
             await status("Erstelle Rechercheplan")
             res = await self._api(
                 "POST",
@@ -1293,10 +1616,17 @@ class Pipe:
                     "depth": depth,
                     "user_id": uid,
                     **({"own_sources": own} if own else {}),
+                    **({"privacy": privacy} if privacy else {}),
                 },
             )
             await status("Plan erstellt", done=True)
-            st = {"state": "plan", "draft": res["draft_id"], "depth": depth, **({"use": use} if use else {})}
+            st = {
+                "state": "plan",
+                "draft": res["draft_id"],
+                "depth": depth,
+                **({"use": use} if use else {}),
+                **({"privacy": privacy} if privacy else {}),
+            }
             if choose:
                 st["label"] = label
             return await review(res["plan"], res.get("own_sources"), st)

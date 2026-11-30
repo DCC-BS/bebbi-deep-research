@@ -72,6 +72,8 @@ Or in the UI: Admin Panel, Functions, "+", paste `pipe/deep_research.py` (and `p
 | `OWN_SOURCES` | `true` | use the chat's uploaded files and knowledge bases as sources (section 5b); `false` ignores them |
 | `PUBLIC_URL` | empty | public base URL of Open WebUI for the links to uploaded files; empty = Open WebUI's `WEBUI_URL` setting, else the request URL. Set `WEBUI_URL` in production |
 | `OWN_MAX_FILES`, `OWN_MAX_FILE_CHARS` | `10`, `2000000` | files per research and extracted characters per file the pipe sends (the service applies its own limits too, [operations.md](operations.md)) |
+| `ANONYMATE_URL` | empty | link to Anony-Mate in the card's personal-data question ([privacy.md](privacy.md)); empty: no link |
+| `GOVERNANCE_OFF` | `only` | knowledge bases when the governance tables are missing: `only` (usable, documents only), `allow` (usable, web too), `refuse` (not usable) |
 
 ## 3. Report delivery (night run) and the admin service account
 
@@ -162,6 +164,10 @@ The manifold creates the model "Deep Research" (`bebbi_deep_research.auto`) auto
      names found. Without attachments "Nein" comes first and "Ja" says how to attach them (files: "+" or drag and drop;
      knowledge base: "#"); picking "Ja" without attachments ends the turn with that instruction. What is switched off is
      not sent to the service (also not on submit). Documents on and every other source off: own sources only;
+   - with uploaded files: whether they hold personal data ("Nein", "Mit Anony-Mate pseudonymisiert und geprüft",
+     "Ja / möchte nicht pseudonymisieren"). "Ja" means documents only; otherwise the files are checked with GLiNER
+     (`POST /privacy/check`) and findings are shown on a second card. Knowledge bases without a governance declaration
+     are not used. Rules and flow: [privacy.md](privacy.md);
    - report style (`choices.styles`, with what the plan and the report look like) and depth (rounds, tool calls, length).
 
    No source at all: the card is shown again with a hint (at most three times). `POST /options/resolve` turns the
@@ -357,6 +363,8 @@ Verified against Open WebUI v0.11.4, see section 7, scenarios 9 to 13.
 
 * Pipe to service: cluster-internal HTTP (valve `SERVICE_URL`).
 * Service to Open WebUI: `OWUI_URL`, cluster-internal, must be in `NO_PROXY`.
+* Service to GLiNER (`RA_PII_GLINER_URL`, KIS on `*.intranet.bs.ch`, port 443): every search, fetch and MCP call waits
+  for it; unreachable blocks them all ([privacy.md](privacy.md)).
 * Service to vLLM, Firecrawl, Postgres: cluster-internal, in `NO_PROXY`. Serper and the MCP servers go through the
   proxy unless they are reachable directly. See [operations.md](operations.md#proxy).
 

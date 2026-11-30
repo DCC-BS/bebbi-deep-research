@@ -7,6 +7,7 @@ from dcc_backend_common.logger import get_logger
 
 from . import metrics
 from .config import Config, Preset
+from .pii import PiiGate
 from .tools import MCPClient
 
 logger = get_logger(__name__)
@@ -21,9 +22,9 @@ class McpPool:
 
     CONNECT_DEADLINE = 45  # seconds per server for the whole connect (all attempts)
 
-    def __init__(self, cfg: Config):
-        """Create an empty pool for the MCP servers of `cfg`."""
-        self.cfg = cfg
+    def __init__(self, cfg: Config, gate: PiiGate | None = None):
+        """Create an empty pool for the MCP servers of `cfg`; `gate` checks the arguments of every call."""
+        self.cfg, self.gate = cfg, gate
         self.clients: dict[str, MCPClient] = {}
         self.errors: dict[str, str] = {}  # server -> last connect or tools/list error
         self._failed: dict[str, float] = {}
@@ -51,7 +52,10 @@ class McpPool:
             deadline = time.monotonic() + self.CONNECT_DEADLINE
             for attempt in range(2):
                 try:
-                    self.clients[server] = MCPClient(url, preset.mcp.get(server), retries=3, deadline=deadline)
+                    gate = None if self.gate is None or self.gate.trusts(server) else self.gate
+                    self.clients[server] = MCPClient(
+                        url, preset.mcp.get(server), retries=3, deadline=deadline, gate=gate
+                    )
                     return self.clients[server]
                 except Exception as e:
                     self.errors[server] = f"{type(e).__name__}: {str(e)[:200]}"

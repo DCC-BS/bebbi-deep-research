@@ -21,6 +21,7 @@ from .context import EngineContext, Result, today
 from .house_style import report_house_style
 from .ledger import Card, Ledger, SubQ, quote_in_page
 from .llm import ToolBudget, budgeted_tools
+from .pii import PiiBlocked
 from .sources import Registry, mcp_to_sources
 from .text import Evidence, checked_numbers, distinctive, fix_sr_labels, split_units, unsupported
 from .tools import NoEvidenceError, domain, domain_match, focus
@@ -101,7 +102,12 @@ class PipelineEngine:
                 searches.append(self.tools.search(q + " " + " OR ".join(f"site:{d}" for d in preferred[:3]), lang))
             searches.append(self.tools.search(q, lang))
         results, seen = [], set()
-        for batch in await asyncio.gather(*searches):
+        for batch in await asyncio.gather(*searches, return_exceptions=True):
+            if isinstance(batch, PiiBlocked):  # not sent; the gate counts it for the report
+                led.log("pii_blocked", subq=sq.id, tool="search", labels=batch.labels)
+                continue
+            if isinstance(batch, BaseException):
+                raise batch
             for r in batch:
                 u = r["url"].split("#")[0]
                 if (
@@ -140,7 +146,11 @@ class PipelineEngine:
         return sum(counts)
 
     async def _read(self, sq: SubQ, url: str, title: str, plan: dict, led: Ledger) -> int:
-        page_title, text = await self.tools.fetch(url)
+        try:
+            page_title, text = await self.tools.fetch(url)
+        except PiiBlocked as e:  # the URL carries personal data: not fetched
+            led.log("pii_blocked", subq=sq.id, tool="fetch", labels=e.labels)
+            return 0
         if len(text) < 300:
             led.log("fetch_failed", subq=sq.id, url=url)
             return 0

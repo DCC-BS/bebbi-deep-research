@@ -8,6 +8,7 @@ from . import prompts as P
 from .config import Budget, Preset
 from .context import today
 from .llm import LLM
+from .pii import PiiBlocked
 from .tools import Tools, domain
 
 INTENTS = ("primary", "data", "secondary")
@@ -104,11 +105,12 @@ class ChatTurns:
                     else ". Plan sub-questions so that these sources are used wherever they are relevant."
                 )
             )
-        hits = (
-            []
-            if (own and own.mode == "only") or not preset.web  # no web search: the user switched it off
-            else await self.tools.search(task[:200], "de" if preset.language == "de" else "en", num=8)
-        )
+        hits = []
+        if not ((own and own.mode == "only") or not preset.web):  # no web search: the user switched it off
+            try:
+                hits = await self.tools.search(task[:200], "de" if preset.language == "de" else "en", num=8)
+            except PiiBlocked:  # the task names a person: plan without the discovery search
+                hits = []
         discovery = "\n".join(f"- {h['title']} ({domain(h['url'])}): {h['snippet'][:180]}" for h in hits) or "-"
         raw = (
             await self.llm.json(
