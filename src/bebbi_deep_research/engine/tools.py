@@ -185,7 +185,7 @@ class Tools:
         if not fetchable(url):
             return "", "", ""
         if self.gate is not None:
-            await self.gate.check("fetch", url_text(url))
+            await self.gate.check("fetch", url_text(url), shown=url)
         try:
             r = await self.http.post(
                 f"{self.firecrawl_url}/v2/scrape",
@@ -403,7 +403,8 @@ class MCPClient:
             PiiBlocked: If a string argument contains personal data (or the check failed); nothing was sent.
         """
         if self.gate is not None:
-            self.gate.check_sync("mcp", "\n".join(strings(arguments)))
+            values = list(strings(arguments))
+            self.gate.check_sync("mcp", "\n".join(values), shown=f"{name}: {', '.join(values)}")
         for attempt in range(2):
             res = self._rpc("tools/call", {"name": name, "arguments": arguments})
             text = "\n".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text")

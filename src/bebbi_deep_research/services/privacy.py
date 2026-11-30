@@ -8,6 +8,7 @@ URLs and MCP arguments through the GLiNER gate (engine/pii.py); the report says 
 
 import asyncio
 import json
+import re
 import time
 from collections import Counter
 from typing import Any
@@ -125,8 +126,20 @@ def _counted(counts: Counter[str] | dict[str, int]) -> str:
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " und " + parts[-1]
 
 
+_MD_SPECIAL = re.compile(r"([\\`*_\[\]<>!|~#])")
+
+
+def _plain(value: str) -> str:
+    """A declined value as plain text on one line: model-written, so no Markdown (link, image, citation) may render."""
+    return _MD_SPECIAL.sub(r"\\\1", " ".join(value.split()))
+
+
 def blocked_note(gate: PiiGate | None) -> str:
-    """The report's line on what the gate did not send (German), "" when it sent everything."""
+    """The report's section on what the gate did not send (German), "" when it sent everything.
+
+    It names the declined values (the queries, URLs and database calls with personal data) so the user sees what the
+    research could not ask; they come from the user's own documents and the report goes only to the user.
+    """
     if gate is None:
         return ""
     lines = []
@@ -139,7 +152,20 @@ def blocked_note(gate: PiiGate | None) -> str:
             f"{_counted(gate.unchecked)} {'wurde' if n == 1 else 'wurden'} nicht gesendet, weil die Prüfung auf "
             "Personendaten nicht verfügbar war."
         )
-    return ("*Datenschutz: " + " ".join(lines) + "*") if lines else ""
+    if not lines:
+        return ""
+    note = "*Datenschutz: " + " ".join(lines) + "*"
+    listed = [
+        f"- {KINDS[d['kind']][0]}: «{_plain(d['value'])}» ({', '.join(d['labels'])})"
+        for kind in KINDS
+        for d in gate.declined
+        if d["kind"] == kind
+    ]
+    if listed:
+        note += "\n\nNicht gesendet:\n\n" + "\n".join(listed)  # a repeated value is listed once
+        if gate.declined_more:
+            note += f"\n- und {gate.declined_more} weitere"
+    return note
 
 
 def blocked_stats(gate: PiiGate | None) -> dict[str, dict[str, int]]:

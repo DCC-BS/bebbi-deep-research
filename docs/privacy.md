@@ -110,7 +110,7 @@ job. `RA_PII_TRUSTED_MCP` lists MCP servers whose arguments go unchecked (the ca
 
 ## 5. Visibility and audit
 
-- The report ends with what was not sent: "*Datenschutz: 3 Suchanfragen wurden wegen Personendaten nicht gesendet.*",
+- The report ends with what was not sent: "*Datenschutz: 3 Suchanfragen wurden wegen Personendaten nicht gesendet.*" and a list of the declined queries, URLs and database calls (each once, at most 30, with the labels found; they come from the user's own documents and the report reaches only that user),
   and separately what was not sent because the check was down. `GET /jobs/{id}` has the counts in
   `stats.pii_blocked` and `stats.pii_unchecked`; Prometheus has `research_pii_blocked_total{kind,reason}` and
   `research_pii_check_errors_total{kind}`; the `research.done` usage event has `pii_blocked` and `own_only`.

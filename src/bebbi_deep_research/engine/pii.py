@@ -63,6 +63,8 @@ GATE_MAX_CHARS = 20_000  # queries, URLs and tool arguments are short; a longer 
 LONG_CHARS = 20_000  # longer texts (file pre-check) go through GLiNER's task API, so no proxy cuts the request off
 # Anony-Mate's placeholders ("[person:1]", "[e-mail-adresse:2]"; anony-mate-api redact_service._redact_text): a
 # pseudonymised text is full of them, and GLiNER sometimes tags one as the entity it stands for.
+MAX_DECLINED = 30  # declined values the report lists per job
+MAX_DECLINED_CHARS = 300
 PLACEHOLDER = re.compile(r"\[[^\[\]\s:]{1,40}:\d{1,6}\]")
 
 
@@ -280,6 +282,8 @@ class PiiGate:
     Attributes:
         blocked: Values not sent because they contain personal data, by kind (search, fetch, mcp).
         unchecked: Values not sent because GLiNER could not be asked (fail closed), by kind.
+        declined: The values not sent because they contain personal data, in order, each once: ``{"kind", "value",
+            "labels"}`` (at most MAX_DECLINED; the report lists them for the user, the log never names them).
     """
 
     def __init__(self, gliner: Gliner):
@@ -287,6 +291,8 @@ class PiiGate:
         self.gliner, self.settings = gliner, gliner.settings
         self.blocked: Counter[str] = Counter()
         self.unchecked: Counter[str] = Counter()
+        self.declined: list[dict] = []
+        self.declined_more = 0  # further distinct declined values past MAX_DECLINED
         self._cache: dict[str, tuple[str, ...]] = {}  # value -> labels found (a repeated query is asked once)
         self._lock = threading.Lock()  # MCP calls check from worker threads
 
@@ -294,7 +300,17 @@ class PiiGate:
         """Whether the arguments of an MCP server go out unchecked (RA_PII_TRUSTED_MCP)."""
         return server in self.settings.trusted_mcp
 
-    def _decide(self, kind: str, value: str, found: list[Finding] | None, error: Exception | None) -> None:
+    def _decline(self, kind: str, shown: str, labels: tuple[str, ...]) -> None:
+        shown = shown[:MAX_DECLINED_CHARS]
+        with self._lock:
+            if any(d["kind"] == kind and d["value"] == shown for d in self.declined):
+                return
+            if len(self.declined) < MAX_DECLINED:
+                self.declined.append({"kind": kind, "value": shown, "labels": list(labels)})
+            else:
+                self.declined_more += 1
+
+    def _decide(self, kind: str, value: str, found: list[Finding] | None, error: Exception | None, shown: str) -> None:
         if error is not None:
             metrics.inc("research_pii_check_errors_total", kind=kind)
             logger.error("pii check failed", kind=kind, error=str(error)[:200], fail_closed=self.settings.fail_closed)
@@ -307,6 +323,7 @@ class PiiGate:
             self._cache[value] = labels
         if labels:
             self._count(kind, "pii")
+            self._decline(kind, shown, labels)
             logger.warning("outgoing value blocked: personal data", kind=kind, labels=list(labels))  # never the value
             raise PiiBlocked(kind, list(labels))
 
@@ -315,7 +332,7 @@ class PiiGate:
             (self.blocked if reason == "pii" else self.unchecked)[kind] += 1
         metrics.inc("research_pii_blocked_total", kind=kind, reason=reason)
 
-    def _cached(self, kind: str, value: str) -> bool:
+    def _cached(self, kind: str, value: str, shown: str) -> bool:
         """True when the value was checked before and is clean; raises PiiBlocked when it was found before."""
         with self._lock:
             labels = self._cache.get(value)
@@ -323,31 +340,34 @@ class PiiGate:
             return False
         if labels:
             self._count(kind, "pii")
+            self._decline(kind, shown, labels)
             raise PiiBlocked(kind, list(labels))
         return True
 
-    async def check(self, kind: str, value: str) -> None:
-        """Let `value` go out, or raise.
+    async def check(self, kind: str, value: str, shown: str | None = None) -> None:
+        """Let `value` go out, or raise; `shown` is how the report lists a declined value (default: `value`).
 
         Raises:
             PiiBlocked: If the value contains personal data, or GLiNER failed and the gate fails closed.
         """
         value = value.strip()[:GATE_MAX_CHARS]
-        if not self.settings.enabled or not value or self._cached(kind, value):
+        shown = (shown or value).strip()
+        if not self.settings.enabled or not value or self._cached(kind, value, shown):
             return
         try:
             found, error = await self.gliner.detect(value), None
         except GlinerUnavailable as e:
             found, error = None, e
-        self._decide(kind, value, found, error)
+        self._decide(kind, value, found, error, shown)
 
-    def check_sync(self, kind: str, value: str) -> None:
+    def check_sync(self, kind: str, value: str, shown: str | None = None) -> None:
         """`check` for worker threads (MCP calls)."""
         value = value.strip()[:GATE_MAX_CHARS]
-        if not self.settings.enabled or not value or self._cached(kind, value):
+        shown = (shown or value).strip()
+        if not self.settings.enabled or not value or self._cached(kind, value, shown):
             return
         try:
             found, error = self.gliner.detect_sync(value), None
         except GlinerUnavailable as e:
             found, error = None, e
-        self._decide(kind, value, found, error)
+        self._decide(kind, value, found, error, shown)

@@ -337,6 +337,44 @@ def test_blocked_note_counts_in_german():
     )
 
 
+async def test_the_report_lists_the_declined_queries_urls_and_calls_once_each(mcp):
+    make, _ = mcp
+    gate = gate_with(FakeGliner())
+    tools = tools_with(gate, [])
+    for q in (
+        "Baubewilligung Hans Muster Riehen",
+        "Baubewilligung Hans Muster Riehen",
+        "Hans Muster [1] ![x](http://e)",
+    ):
+        with pytest.raises(PiiBlocked):
+            await tools.search(q)
+    with pytest.raises(PiiBlocked):
+        await tools.fetch_meta("https://www.example.ch/team/hans-muster")
+    with pytest.raises(PiiBlocked):
+        make(gate).call("search_documents", {"query": "Anzug", "author": "Sandra Bircher", "limit": 3})
+    await tools.search("Stadtklima")  # sent: not listed
+    note = blocked_note(gate)
+    assert note == (
+        "*Datenschutz: 3 Suchanfragen, 1 Seitenabruf und 1 Datenbankabfrage wurden wegen Personendaten nicht "
+        "gesendet.*\n\nNicht gesendet:\n\n"
+        "- Suchanfrage: «Baubewilligung Hans Muster Riehen» (Person)\n"
+        "- Suchanfrage: «Hans Muster \\[1\\] \\!\\[x\\](http://e)» (Person)\n"
+        "- Seitenabruf: «https://www.example.ch/team/hans-muster» (Person)\n"
+        "- Datenbankabfrage: «search\\_documents: Anzug, Sandra Bircher» (Person)"
+    )
+
+
+def test_past_the_limit_declined_values_are_counted():
+    from bebbi_deep_research.engine.pii import MAX_DECLINED
+
+    gate = gate_with(FakeGliner())
+    for i in range(MAX_DECLINED + 2):
+        with pytest.raises(PiiBlocked):
+            gate.check_sync("search", f"Hans Muster {i}")
+    note = blocked_note(gate)
+    assert note.count("\n- Suchanfrage:") == MAX_DECLINED and note.endswith("\n- und 2 weitere")
+
+
 class GatedAgent(FakeAgent):
     """A FakeAgent whose run blocks two searches and records `own_only`."""
 
@@ -407,6 +445,7 @@ async def test_privacy_is_stored_and_own_only_reaches_plan_and_run_and_the_repor
             job = await wait_status(c, r.json()["job_id"], {"done"})
             assert GatedAgent.own_only == [True]
             assert "*Datenschutz: 2 Suchanfragen wurden wegen Personendaten nicht gesendet.*" in job["report"]
+            assert "Nicht gesendet:" not in job["report"]  # counted by hand in the fake: no values recorded
             assert job["stats"]["pii_blocked"] == {"search": 2}
             db = app.state.container.db()
             stored = json.loads((await db.run("select privacy from jobs"))[0]["privacy"])
