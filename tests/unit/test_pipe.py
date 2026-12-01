@@ -762,7 +762,8 @@ def test_the_card_asks_each_data_source_then_web_files_knowledge_style_and_depth
     plan = next(c for c in calls if c[1] == "/plans")
     assert plan[2]["preset"] == "mix:x" and plan[2]["depth"] == "deep"
     assert plan[2]["own_sources"]["files"] == [{"name": "Bericht.pdf"}]
-    assert "Quellen: Grosser Rat Basel-Stadt" in out
+    # the knowledge base has no readable declaration here (GOVERNANCE_OFF=only): documents only
+    assert "Quellen: nur eigene Dokumente · Bericht:" in out and "Grosser Rat" not in out.split("Tiefe:")[-1]
 
 
 def test_switched_off_files_or_knowledge_are_not_sent_and_documents_only_is_derived():

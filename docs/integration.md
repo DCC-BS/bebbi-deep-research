@@ -320,7 +320,7 @@ Verified against Open WebUI v0.11.4, see section 7, scenarios 9 to 13.
    job (clarify, plan, approval; the approval collects again, so the latest attachments count) it gathers the file items and collection items
    of `__files__` plus the model's knowledge, and checks each id with Open WebUI's own functions in-process: files with `Files.get_file_by_id`
    + `has_access_to_file`, knowledge bases with `filter_accessible_collections` (plus: the knowledge base must exist). What is not readable is
-   dropped and named in a remark ("Wissensbasis ... ist für Sie nicht lesbar"), never with content. If the check itself fails, nothing is used
+   dropped and named in a remark ("Wissensspeicher ... ist für Sie nicht lesbar"), never with content. If the check itself fails, nothing is used
    (fail closed). The extracted text always comes from the file record, never from the browser's payload. The plan step sends only the first
    1,500 characters of each file; the approval sends the whole text (cut at 2,000,000 characters). Links: `<public base>/api/v1/files/<id>/content`,
    public base = valve `PUBLIC_URL`, else the `webui.url` setting (`WEBUI_URL`), else the request URL.

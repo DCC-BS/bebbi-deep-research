@@ -115,7 +115,9 @@ job. `RA_PII_TRUSTED_MCP` lists MCP servers whose arguments go unchecked (the ca
   `stats.pii_blocked` and `stats.pii_unchecked`; Prometheus has `research_pii_blocked_total{kind,reason}` and
   `research_pii_check_errors_total{kind}`; the `research.done` usage event has `pii_blocked` and `own_only`.
 - The plan says, when documents are attached, that outgoing searches, page fetches and database queries are checked
-  for personal data, or that the research uses the documents only and why.
+  for personal data, or that the research uses the documents only and why ("Grund: ..."; a knowledge base without a
+  readable declaration is named as such, not as holding personal data). Documents only also replaces the selection
+  line of the plan and the Word file with "Quellen: nur eigene Dokumente".
 - The decision is stored with the draft and the job (column `privacy`, JSON: answer, files, pre-check status and
   findings, the user's choice after findings, each knowledge base's declaration, `own_only`, reason, time of the
   answer; who: the row's `user_id`) and logged as `privacy decision (plan)` / `privacy decision (job)` with the labels

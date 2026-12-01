@@ -279,7 +279,7 @@ def _pipe(mod, monkeypatch, service_answer=None):
                 "own_sources": {
                     "files": [{"name": "merkblatt.pdf", "chars": 4700, "cut": False}],
                     "collections": [{"name": "Beschaffung"}],
-                    "notes": ["Wissensbasis „Geheim“ ist für Sie nicht lesbar und wird nicht verwendet."],
+                    "notes": ["Wissensspeicher „Geheim“ ist für Sie nicht lesbar und wird nicht verwendet."],
                     "mode": "prefer",
                 },
             }
@@ -321,10 +321,10 @@ def test_first_turn_sends_previews_and_the_plan_lists_the_sources(monkeypatch):
         {"id": "kb1", "name": "Beschaffung"}
     ]
     assert (
-        "*Eigene Quellen:* Datei „merkblatt.pdf“ (4'700 Zeichen); Wissensbasis „Beschaffung“. Sie werden zuerst verwendet"
+        "*Eigene Quellen:* Datei „merkblatt.pdf“ (4'700 Zeichen); Wissensspeicher „Beschaffung“. Sie werden zuerst verwendet"
         in out
     )
-    assert "*Hinweis:* Wissensbasis „Geheim“ ist für Sie nicht lesbar" in out
+    assert "*Hinweis:* Wissensspeicher „Geheim“ ist für Sie nicht lesbar" in out
 
 
 def test_approval_sends_the_whole_text_and_night_message_names_the_sources(monkeypatch):

@@ -26,7 +26,7 @@ from bebbi_deep_research.models.research import (
     SubmitJobRequest,
 )
 from bebbi_deep_research.services.db import DB
-from bebbi_deep_research.services.docx_export import docx_filename, render_docx
+from bebbi_deep_research.services.docx_export import PRESET_LABELS, docx_filename, render_docx
 from bebbi_deep_research.services.own_sources import describe, prepare, to_engine
 from bebbi_deep_research.services.policy import in_window, new_id, runs_by_day
 from bebbi_deep_research.services.privacy import log_decision, pii_settings, precheck, record
@@ -405,17 +405,24 @@ class ResearchService:
         Raises:
             ApiErrorException: 404 for an unknown or foreign job, 409 while there is no report.
         """
-        job = await self._job(job_id, user_id, "user_id, status, report, evidence, task, preset, depth, finished")
+        job = await self._job(
+            job_id, user_id, "user_id, status, report, evidence, task, preset, depth, finished, privacy"
+        )
         if job["status"] != "done" or not job["report"]:
             raise conflict(f"job is {job['status']}, no report yet")
         sources = build_sources(job["report"], json.loads(job["evidence"] or "null"))
+        own_only = bool((json.loads(job["privacy"] or "null") or {}).get("own_only"))
         data = render_docx(
             job["report"],
             sources,
             task=job["task"],
-            preset=job["preset"]
+            preset=(
+                f"{PRESET_LABELS.get(job['preset'], job['preset'])} ({job['preset']}), nur eigene Dokumente"
+                if own_only
+                else job["preset"]
+            )
             if job["preset"] in self.presets.presets
-            else self.presets.describe_selection(job["preset"]),  # a mixed preset: its sources and style
+            else self.presets.describe_selection(job["preset"], own_only=own_only),  # a mixed preset: sources, style
             depth=job["depth"],
             finished=job["finished"],
             tz=self.settings.timezone,

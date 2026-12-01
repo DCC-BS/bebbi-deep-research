@@ -326,7 +326,7 @@ async def collect_own_sources(
             if kind == "collection":
                 kb = await _owui_knowledge(user, ident)
                 if kb is None:
-                    notes.append(f"Wissensbasis „{name}“ ist für Sie nicht lesbar und wird nicht verwendet.")
+                    notes.append(f"Wissensspeicher „{name}“ ist für Sie nicht lesbar und wird nicht verwendet.")
                 else:
                     collections.append({"id": kb.id, "name": kb.name})
                 continue
@@ -369,19 +369,23 @@ async def collect_own_sources(
     return {"files": files, "collections": collections, "base_url": base, "notes": notes}
 
 
-def _own_lines(info: dict | None) -> list[str]:
-    """The plan lines about the user's own sources (from the service's answer: names, sizes, what was cut, remarks)."""
+def _own_lines(info: dict | None, own_only: bool = False) -> list[str]:
+    """The plan lines about the user's own sources (from the service's answer: names, sizes, what was cut, remarks).
+
+    `own_only`: the personal-data decision limits the research to these sources; the privacy line says so and why."""
     if not info:
         return []
     parts = [
         f"Datei „{f['name']}“ ({f['chars']:,} Zeichen{', gekürzt' if f.get('cut') else ''})".replace(",", "'")
         for f in info.get("files", [])
     ]
-    parts += [f"Wissensbasis „{c['name']}“" for c in info.get("collections", [])]
+    parts += [f"Wissensspeicher „{c['name']}“" for c in info.get("collections", [])]
     lines = []
     if parts:
         how = (
-            "Es werden ausschliesslich diese Quellen verwendet."
+            ""
+            if own_only
+            else "Es werden ausschliesslich diese Quellen verwendet."
             if info.get("mode") == "only"
             else "Sie werden zuerst verwendet, Web und Fachdatenbanken ergänzen."
             if info.get("mode") != "off"
@@ -607,10 +611,10 @@ def _plain(value, limit: int = 1000) -> str:
 def _privacy_lines(privacy: dict | None, own: dict | None) -> list[str]:
     """The plan line about personal data: documents only and why, or that outgoing calls are checked."""
     if privacy and privacy.get("own_only"):
-        why = _plain(privacy.get("reason") or "", 300)
+        why = _plain(privacy.get("reason") or "", 300).rstrip(".")
         return [
-            "*Datenschutz:* Es wird nur in Ihren Dokumenten recherchiert, ohne Websuche und Fachdatenbanken"
-            + (f" ({why.rstrip('.')})." if why else ".")
+            "*Datenschutz:* Es wird nur in Ihren eigenen Quellen recherchiert, ohne Websuche und Fachdatenbanken."
+            + (f" Grund: {why}." if why else "")
         ]
     if own and (own.get("files") or own.get("collections")):
         return [
@@ -631,19 +635,30 @@ def _render_plan(plan: dict, depth: str, own: dict | None = None, privacy: dict 
         lines.append("")
     if plan.get("must_name"):
         lines += ["", f"*Muss abgedeckt werden:* {', '.join(_plain(m, 200) for m in plan['must_name'])}"]
-    own_lines = _own_lines(own) + _privacy_lines(privacy, own)
+    own_only = bool(privacy and privacy.get("own_only"))
+    own_lines = _own_lines(own, own_only) + _privacy_lines(privacy, own)
     if own_lines:
         lines += [""] + [ln + "  " for ln in own_lines[:-1]] + own_lines[-1:]
     lines += ["", f"Tiefe: **{DEPTH_TITLES.get(depth, depth)}**."]
     return "\n".join(lines)
 
 
-def _with_preset(shown: str, label: str) -> str:
+def _only_own(label: str) -> str:
+    """The selection line when the personal-data decision limits the research to own sources (the card's sources no
+    longer apply): "Quellen: nur eigene Dokumente · Bericht: ..."."""
+    _, sep, report = label.partition(" · Bericht: ")
+    return "Quellen: nur eigene Dokumente" + (sep + report if sep else "")
+
+
+def _with_preset(shown: str, label: str, own_only: bool = False) -> str:
     """The plan with the chosen preset named in its last line (model "Deep Research" only).
 
-    `label` is a preset label ("Recht") or the selection line of the two-step card ("Quellen: ... · Bericht: ...")."""
+    `label` is a preset label ("Recht") or the selection line of the two-step card ("Quellen: ... · Bericht: ...").
+    `own_only`: the selection line names only the own documents (a preset label gets "nur eigene Dokumente")."""
     if not label:
         return shown
+    if own_only:
+        label = _only_own(label) if label.startswith("Quellen:") else f"{label}, nur eigene Dokumente"
     if label.startswith("Quellen:"):
         return shown + "  \n" + _plain(label, 500)
     return shown[: -len(".")] + f", Recherche: **{label}**."
@@ -676,11 +691,13 @@ PII_CHOICES = [
         "Es wird nur in Ihren Dokumenten recherchiert, ohne Websuche und Fachdatenbanken.",
     ),
 ]
-PII_REASONS = {
+PII_REASONS = {  # the plan says "Grund: <reason>."
     "personal": "Sie haben angegeben, dass die hochgeladenen Dateien Personendaten enthalten",
-    "found": "in den hochgeladenen Dateien wurden Personendaten erkannt",
-    "unavailable": "die hochgeladenen Dateien konnten nicht auf Personendaten geprüft werden",
-    "knowledge": "der Wissensspeicher {names} enthält Personendaten",
+    "found": "In den hochgeladenen Dateien wurden Personendaten erkannt",
+    "unavailable": "Die hochgeladenen Dateien konnten nicht auf Personendaten geprüft werden",
+    "knowledge": "Wissensspeicher {names} ist als Wissensspeicher mit Personendaten deklariert",
+    "knowledge_unknown": "Für Wissensspeicher {names} kann nicht geprüft werden, ob er Personendaten enthält "
+    "(keine Governance-Deklaration lesbar)",
 }
 WEB_ON, DOCS_ONLY = "Mit Websuche weiter", "Nur in den Dokumenten recherchieren"
 MAX_SHOWN_FINDINGS = 8
@@ -1282,11 +1299,12 @@ class Pipe:
             return None
         out = {**(privacy or {"answer": "unasked", "files": [], "precheck": "skipped", "findings": []})}
         out["knowledge"] = knowledge
-        personal = [k["name"] for k in knowledge if k.get("used") and k.get("personal_data")]
+        personal = [k for k in knowledge if k.get("used") and k.get("personal_data")]
         if personal:
-            names = ", ".join(f"«{n}»" for n in personal)
+            declared = [k["name"] for k in personal if k.get("declaration") == "declared"]
+            key, names = ("knowledge", declared) if declared else ("knowledge_unknown", [k["name"] for k in personal])
             out["own_only"] = True
-            out["reason"] = out.get("reason") or PII_REASONS["knowledge"].format(names=names)
+            out["reason"] = out.get("reason") or PII_REASONS[key].format(names=", ".join(f"«{n}»" for n in names))
         return out
 
     async def _decide(self, call, can_change: bool, held=None) -> tuple[str, str]:
@@ -1454,7 +1472,12 @@ class Pipe:
         async def review(plan: dict, own_info: dict | None, st: dict) -> str:
             """Show the plan and let the user decide in the card: start, change (plan shown again) or discard."""
             while True:
-                shown = _with_preset(_render_plan(plan, st["depth"], own_info, _privacy_of(st)), st.get("label", ""))
+                privacy = _privacy_of(st)
+                shown = _with_preset(
+                    _render_plan(plan, st["depth"], own_info, privacy),
+                    st.get("label", ""),
+                    bool(privacy and privacy.get("own_only")),
+                )
                 if __event_call__ is not None and __event_emitter__:
                     await __event_emitter__(
                         {"type": "replace", "data": {"content": shown}}

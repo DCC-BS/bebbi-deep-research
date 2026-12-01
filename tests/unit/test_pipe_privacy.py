@@ -64,7 +64,7 @@ def test_personal_data_in_the_files_means_documents_only_without_a_precheck():
     assert sent(calls, "/privacy/check") is None
     privacy = sent(calls, "/plans")["privacy"]
     assert privacy["answer"] == "personal" and privacy["own_only"] is True and privacy["files"] == ["a.pdf"]
-    assert "*Datenschutz:* Es wird nur in Ihren Dokumenten recherchiert" in out
+    assert "*Datenschutz:* Es wird nur in Ihren eigenen Quellen recherchiert" in out
     assert sent(calls, "/jobs")["privacy"]["own_only"] is True  # approved in the same turn
 
 
@@ -188,9 +188,12 @@ def test_knowledge_declared_with_personal_data_means_documents_only(monkeypatch)
         monkeypatch=monkeypatch,
     )
     privacy = sent(calls, "/plans")["privacy"]
-    assert privacy["own_only"] is True and "«Akten» enthält Personendaten" in privacy["reason"]
+    assert (
+        privacy["own_only"] is True
+        and "«Akten» ist als Wissensspeicher mit Personendaten deklariert" in privacy["reason"]
+    )
     assert sent(calls, "/jobs")["privacy"]["own_only"] is True
-    assert "*Datenschutz:* Es wird nur in Ihren Dokumenten recherchiert" in out
+    assert "*Datenschutz:* Es wird nur in Ihren eigenen Quellen recherchiert" in out
 
 
 @pytest.mark.parametrize(
@@ -299,7 +302,23 @@ def test_the_plan_says_outgoing_calls_are_checked_when_documents_are_attached():
     assert "*Datenschutz:* Ausgehende Suchanfragen, Seitenabrufe und Datenbankabfragen werden automatisch" in shown
     assert "Datenschutz" not in mod._render_plan(plan, "quick", None, None)
     only = mod._render_plan(plan, "quick", own, {"own_only": True, "reason": "Sie haben es so angegeben"})
-    assert "ohne Websuche und Fachdatenbanken (Sie haben es so angegeben)." in only
+    assert "ohne Websuche und Fachdatenbanken. Grund: Sie haben es so angegeben." in only
+    assert "Sie werden zuerst verwendet" not in only and "ausschliesslich" not in only  # one line says it
+    label = "Quellen: Websuche, Grosser Rat Basel-Stadt, eigene Dokumente zuerst · Bericht: Kurze Verwaltungsantwort"
+    assert mod._with_preset(only, label, own_only=True).endswith(
+        "Quellen: nur eigene Dokumente · Bericht: Kurze Verwaltungsantwort"
+    )
+    assert mod._with_preset("Tiefe: **Schnell**.", "Recht", own_only=True).endswith(
+        "Recherche: **Recht, nur eigene Dokumente**."
+    )
+
+
+def test_a_knowledge_base_without_a_readable_declaration_is_not_called_personal():
+    mod = load_pipe()
+    knowledge = [{"name": "xz", "declaration": "unknown", "personal_data": True, "used": True}]
+    privacy = mod.Pipe._with_knowledge(None, knowledge)
+    assert privacy["own_only"] is True and "Für Wissensspeicher «xz» kann nicht geprüft werden" in privacy["reason"]
+    assert "enthält Personendaten" not in privacy["reason"].split("ob er")[0]
 
 
 def test_placeholders_and_findings_text():
