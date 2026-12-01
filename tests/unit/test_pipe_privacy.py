@@ -120,11 +120,15 @@ def test_a_failed_precheck_is_shown_as_such():
 
 def test_the_anonymate_link_is_a_valve():
     mod = load_pipe()
-    out, calls, asked, events = run(mod, {}, [_pick(0)], valves={"ANONYMATE_URL": "https://anonymate.example"})
+    url = "https://anonymate.example"
+    out, calls, asked, events = run(mod, {}, [_pick(0)], valves={"ANONYMATE_URL": url})
     q = next(q for q in asked[0]["data"]["questions"] if q["id"] == "pii")
-    assert (
-        "https://anonymate.example" in q["question"] and "https://anonymate.example" in q["options"][2]["description"]
+    assert q["question"] == (
+        "Enthalten die hochgeladenen Dateien Personendaten? Mit Personendaten wird nur in Ihren Dokumenten "
+        f"recherchiert; pseudonymisieren Sie die Dateien sonst vorher mit Anony-Mate ({url}). "
+        "Dateien ohne Personendaten werden vor dem Start automatisch geprüft."
     )
+    assert q["options"][2]["description"] == f"Websuche und Fachdatenbanken sind erlaubt. Anony-Mate: {url}"
 
 
 def test_without_files_there_is_no_question_and_no_record():
@@ -134,7 +138,7 @@ def test_without_files_there_is_no_question_and_no_record():
     assert "privacy" not in sent(calls, "/plans") and sent(calls, "/privacy/check") is None
 
 
-def test_unused_files_are_not_checked():
+def test_unused_files_are_not_checked(monkeypatch):
     mod = load_pipe()
     own = {**OWN, "collections": [{"id": "kb1", "name": "KB"}]}
     out, calls, asked, events = run(
@@ -143,7 +147,7 @@ def test_unused_files_are_not_checked():
         [_pick(0)],
         own=own,
         declarations={"kb1": ("declared", False)},
-        monkeypatch=pytest.MonkeyPatch(),
+        monkeypatch=monkeypatch,
     )
     assert sent(calls, "/privacy/check") is None and not sent(calls, "/plans")["privacy"].get("own_only")
 
@@ -342,3 +346,35 @@ def test_placeholders_and_findings_text():
     many = [{"file": "a.pdf", "label": "Person", "text": f"Name {i}"} for i in range(10)]
     text = mod._findings_text(many)
     assert text.startswith("In Datei «a.pdf» erkannt: Person «Name 0»") and text.endswith("Und 2 weitere.")
+
+
+def test_file_attached_on_clarify_reply_runs_precheck():
+    mod = load_pipe()
+    pipe, calls, asked, events, _call, emit = _steps_pipe(mod, [], own=OWN)
+    inner = pipe._api
+
+    async def api(method, path, body=None):
+        if path == "/privacy/check":
+            calls.append((method, path, body))
+            return FOUND
+        return await inner(method, path, body)
+
+    pipe._api = api
+    state = {"state": "clarify", "task": "Frage", "depth": "quick", "preset": "verwaltung_web", "label": "Web"}
+    body = {
+        "model": "bebbi_deep_research.auto",
+        "messages": [
+            {"role": "user", "content": "Frage"},
+            {"role": "assistant", "content": "Rückfrage?" + mod._marker(state)},
+            {"role": "user", "content": "Hier die Datei"},
+        ],
+    }
+    browser = _browser([], [_web_answer(0), _pick(0)])
+
+    async def call(event):
+        return await browser(event, asked)
+
+    asyncio.run(pipe.pipe(body, {"id": "u"}, emit, "c1", "m2", __event_call__=call))
+    assert sent(calls, "/privacy/check") is not None
+    assert sent(calls, "/plans")["privacy"]["own_only"] is True
+    assert sent(calls, "/jobs")["privacy"]["own_only"] is True

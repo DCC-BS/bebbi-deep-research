@@ -1585,6 +1585,22 @@ class Pipe:
                     if label:
                         await status(_decision_line(label, depth), done=True)
                 await status("Antworten auf die Rückfragen übernommen", done=True)
+                covered = set((privacy or {}).get("files") or [])
+                current_files = [f["name"] for f in (own or {}).get("files", [])]
+                if current_files and not (privacy and privacy.get("own_only")) and set(current_files) - covered:
+                    if (use or {}).get("pii") != PII_PERSONAL and (use is None or use.get("out", True)):
+                        await status("Prüfe die Dateien auf Personendaten")
+                    privacy = await self._privacy(
+                        __event_call__, __request__, __user__, body, chat_files, own, use, preset, held
+                    )
+                    if privacy is HELD or privacy is None:
+                        return "*Keine Antwort zu den Personendaten erhalten, es wurde keine Recherche gestartet. " + (
+                            "Ihre neue Nachricht wird als neue Frage behandelt.*"
+                            if privacy is HELD
+                            else "Stellen Sie die Frage erneut, um neu zu beginnen.*"
+                        )
+                    if privacy.get("own_only"):
+                        await status("Nur Dokumente: Personendaten", done=True)
             else:
                 task = text
                 await status("Prüfe, ob Rückfragen nötig sind")
@@ -1618,7 +1634,12 @@ class Pipe:
                     if use and not use.get("kb", True):
                         knowledge = []
                     await status(_decision_line(label, depth), done=True)  # the choice stays visible in the trail
-                if own and own.get("files"):
+                if (
+                    own
+                    and own.get("files")
+                    and (use or {}).get("pii") != PII_PERSONAL
+                    and (use is None or use.get("out", True))
+                ):
                     await status("Prüfe die Dateien auf Personendaten")
                 privacy = await self._privacy(
                     __event_call__, __request__, __user__, body, chat_files, own, use, preset, held
