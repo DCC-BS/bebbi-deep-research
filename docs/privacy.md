@@ -42,10 +42,13 @@ When the chat has uploaded files, the card of the model "Deep Research" (`Pipe._
 question:
 
 > **Enthalten die hochgeladenen Dateien Personendaten?**
+> - Ja / möchte nicht pseudonymisieren: documents only (`POST /options/resolve` with `own: only`)
 > - Nein, keine Personendaten: web and MCP allowed (pre-check below)
 > - Mit Anony-Mate pseudonymisiert und geprüft: web and MCP allowed (pre-check below); the link comes from the valve
 >   `ANONYMATE_URL` (empty: no link)
-> - Ja / möchte nicht pseudonymisieren: documents only (`POST /options/resolve` with `own: only`)
+
+Open WebUI's card marks the first option of every question "Empfohlen" (no way to turn it off), so the protective
+answer comes first: the card never suggests that the files hold no personal data.
 
 The answer covers uploaded files only. Knowledge bases follow their governance declaration (section 2).
 

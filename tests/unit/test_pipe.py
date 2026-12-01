@@ -732,6 +732,7 @@ def test_the_card_asks_each_data_source_then_web_files_knowledge_style_and_depth
         "src:grossrat": "Ja",
         "src:data-bs": "Ja",
         "src:web": "Nein",
+        "pii": "Nein, keine Personendaten",
         "style": "Ausführliche Analyse",
         "depth": "Gründlich",
     }
@@ -808,7 +809,7 @@ def test_no_source_asks_again_and_no_answer_starts_nothing():
 def test_the_selection_survives_the_clarifying_questions():
     mod = load_pipe()
     own = {"files": [{"name": "a.pdf"}], "collections": [{"name": "KB"}], "notes": []}
-    pick = {"src:web": "Nein", "kb": "Nein", "depth": "Schnell"}
+    pick = {"src:web": "Nein", "pii": "Nein, keine Personendaten", "kb": "Nein", "depth": "Schnell"}
     first, calls, asked, events = _run(mod, [pick], own=own, questions=["Zeitraum?"])
     assert "Zeitraum?" in first
     body = {

@@ -35,7 +35,7 @@ def run(mod, pick: dict, rest=(), own=OWN, check=None, declarations=None, valves
         return await inner(method, path, body)
 
     pipe._api = api
-    browser = _browser([pick], list(rest))
+    browser = _browser([{"pii": "Nein, keine Personendaten", **pick}], list(rest))
 
     async def call(event):
         return await browser(event, asked)
@@ -55,10 +55,11 @@ def test_personal_data_in_the_files_means_documents_only_without_a_precheck():
     out, calls, asked, events = run(mod, {"pii": "Ja / möchte nicht pseudonymisieren"}, [_pick(0)])
     q = next(q for q in asked[0]["data"]["questions"] if q["id"] == "pii")
     assert q["question"].startswith("Enthalten die hochgeladenen Dateien Personendaten?")
+    # Open WebUI marks the first option "Empfohlen": the protective answer, never "Nein"
     assert [o["label"] for o in q["options"]] == [
+        "Ja / möchte nicht pseudonymisieren",
         "Nein, keine Personendaten",
         "Mit Anony-Mate pseudonymisiert und geprüft",
-        "Ja / möchte nicht pseudonymisieren",
     ]
     assert sent(calls, "/options/resolve")["own"] == "only" and sent(calls, "/options/resolve")["web"] is False
     assert sent(calls, "/privacy/check") is None
@@ -70,7 +71,7 @@ def test_personal_data_in_the_files_means_documents_only_without_a_precheck():
 
 def test_no_personal_data_runs_the_precheck_on_the_whole_text_and_keeps_web():
     mod = load_pipe()
-    out, calls, asked, events = run(mod, {}, [_pick(0)])  # first option of every question: "Nein"
+    out, calls, asked, events = run(mod, {}, [_pick(0)])  # "Nein"
     check = sent(calls, "/privacy/check")
     assert check["files"] == [{"name": "a.pdf", "text": OWN["files"][0]["text"]}]
     privacy = sent(calls, "/plans")["privacy"]
@@ -122,7 +123,7 @@ def test_the_anonymate_link_is_a_valve():
     out, calls, asked, events = run(mod, {}, [_pick(0)], valves={"ANONYMATE_URL": "https://anonymate.example"})
     q = next(q for q in asked[0]["data"]["questions"] if q["id"] == "pii")
     assert (
-        "https://anonymate.example" in q["question"] and "https://anonymate.example" in q["options"][1]["description"]
+        "https://anonymate.example" in q["question"] and "https://anonymate.example" in q["options"][2]["description"]
     )
 
 

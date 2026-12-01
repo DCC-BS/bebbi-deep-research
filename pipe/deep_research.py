@@ -1172,7 +1172,7 @@ class Pipe:
             + (f" ({link})" if link else "")
             + ". Dateien ohne Personendaten werden vor dem Start automatisch geprüft.",
             items,
-            PII_NONE,
+            PII_PERSONAL,  # the card marks the first option "Empfohlen": the protective answer, never "no data"
         )
         return question, values
 
