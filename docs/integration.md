@@ -343,7 +343,7 @@ Verified against Open WebUI v0.11.4, see section 7, scenarios 9 to 13.
 5. **Presets**: `own_sources: prefer | only | off` (default `prefer`: own documents first, web and data tools for the rest). `only` removes the
    web and MCP tools and the web discovery of the planner (preset `dokumente`, "Deep Research · Eigene Dokumente"); without any readable
    own source the service answers HTTP 422 with a message for the user. `off` ignores attachments (and says so in the plan).
-6. **Labels and links**: the source list says "Hochgeladene Datei" or "Wissensbasis <name>" (previews, Word file); never "MCP". The link is the
+6. **Labels and links**: the source list says "Hochgeladene Datei" or "Wissensspeicher <name>" (previews, Word file); never "MCP". The link is the
    file route above (the user can open it exactly when Open WebUI lets them read the file); without a base URL the source is listed with
    "keine öffentliche URL".
 

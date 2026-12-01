@@ -40,10 +40,12 @@ JOB_COLUMNS = (
     "user_id, id, status, run_when, created, started, finished, events, report, stats, error, delivery, evidence, "
     "own_sources"
 )
-OFF_NOTE = "Dieses Modell verwendet keine eigenen Quellen; die angehängten Dateien und Wissensbasen werden ignoriert."
+OFF_NOTE = (
+    "Dieses Modell verwendet keine eigenen Quellen; die angehängten Dateien und Wissensspeicher werden ignoriert."
+)
 ONLY_NOTE = (
     "Dieses Modell arbeitet nur mit eigenen Quellen. Bitte laden Sie eine Datei hoch "
-    "oder hängen Sie eine Wissensbasis an und stellen Sie die Frage erneut."
+    "oder hängen Sie einen Wissensspeicher an und stellen Sie die Frage erneut."
 )
 
 

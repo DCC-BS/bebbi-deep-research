@@ -54,7 +54,7 @@ The pipe checks inside Open WebUI, as the chat user, what the user may read (Ope
 texts and the knowledge base ids with the plan and the job; the service stores them with the job (night runs do not need the user's session),
 the engine reads uploads with `read_upload` (small ones directly) and searches the knowledge bases with `knowledge_search` through Open WebUI's
 retrieval endpoint, one approved id at a time. Citations show the file name ("Hochgeladene Datei") or document and knowledge base
-("Wissensbasis ..."), with a link the user can open when Open WebUI allows it. Preset field `own_sources: prefer | only | off`; the model
+("Wissensspeicher ..."), with a link the user can open when Open WebUI allows it. Preset field `own_sources: prefer | only | off`; the model
 "Deep Research · Eigene Dokumente" works on the user's documents alone. Limits: 10 files, 2,000,000 characters per file, 5 knowledge bases per
 research (`RA_OWN_MAX_*`); text only: Open WebUI extracts it (Docling with OCR in the Bebbi Bot deployment, so scans arrive as text). Details, access rules and what was verified:
 [docs/integration.md](docs/integration.md#5b-own-sources-uploaded-files-and-knowledge-bases-requirement-a4) and section 7 there.

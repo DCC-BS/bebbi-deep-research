@@ -187,7 +187,7 @@ async def test_knowledge_search_groups_passages_per_document():
     out, added = await knowledge_search(own, {"query": "Homeoffice"}, reg)
     assert len(added) == 1 and added[0].kind == "knowledge:Personal" and added[0].title == "Weisung-Homeoffice.txt"
     assert added[0].date == "2026-10-01" and "Kernzeit" in added[0].text and "zwei Tagen" in out
-    assert out.startswith("[S1] Weisung-Homeoffice.txt (Wissensbasis Personal, 2026-10-01)")
+    assert out.startswith("[S1] Weisung-Homeoffice.txt (Wissensspeicher Personal, 2026-10-01)")
 
 
 async def test_knowledge_search_uses_only_the_collections_of_the_job():

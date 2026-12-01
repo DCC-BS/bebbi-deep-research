@@ -238,7 +238,7 @@ presets:
   dokumente:
     <<: *defaults
     engine: focus
-    description: Recherche ausschliesslich in eigenen Dokumenten (im Chat hochgeladene Dateien, Wissensbasen).
+    description: Recherche ausschliesslich in eigenen Dokumenten (im Chat hochgeladene Dateien, Wissensspeicher).
     language: de
     own_sources: only
     routes: {primary: [web], data: [web], secondary: [web]}      # unused: no web and no MCP tool exists in this preset

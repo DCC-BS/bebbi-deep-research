@@ -296,7 +296,7 @@ async def collect_own_sources(
             wanted.append((kind, str(item["id"]), str(name)))
         elif kind not in ("image", "filesystem", None):
             notes.append(
-                f"Anhang „{name}“ (Typ {kind}) wird nicht verwendet; unterstützt sind Dateien und Wissensbasen."
+                f"Anhang „{name}“ (Typ {kind}) wird nicht verwendet; unterstützt sind Dateien und Wissensspeicher."
             )
     try:
         for item in await _owui_model_knowledge(model_id):
