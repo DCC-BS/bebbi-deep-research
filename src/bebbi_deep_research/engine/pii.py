@@ -21,7 +21,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import unquote_plus
+from urllib.parse import quote, unquote_plus
 
 import httpx2
 from dcc_backend_common.logger import get_logger
@@ -169,6 +169,11 @@ def findings_from(response: Any, threshold: float, text: str = "") -> list[Findi
     return sorted(seen.values(), key=lambda f: -f.score)
 
 
+def _encode_gzip(body: dict[str, Any]) -> bytes:
+    """Serialize a GLiNER request body as gzipped UTF-8 JSON (run off the event loop for large files)."""
+    return gzip.compress(json.dumps(body, ensure_ascii=False).encode())
+
+
 class Gliner:
     """Client of dcc-gliner-api (the KIS GLiNER service): ``POST /extract_entities`` and its task API."""
 
@@ -198,6 +203,12 @@ class Gliner:
             return r.json()
         except ValueError as e:
             raise GlinerUnavailable("GLiNER answered no JSON") from e
+
+    def _dict_answer(self, r) -> dict[str, Any]:
+        ans = self._answer(r)
+        if not isinstance(ans, dict):
+            raise GlinerUnavailable("GLiNER answered no JSON object")
+        return ans
 
     async def detect(self, text: str, labels: Iterable[str] | None = None) -> list[Finding]:
         """Findings in a short text (one request).
@@ -248,7 +259,7 @@ class Gliner:
         if not self.configured:
             raise GlinerUnavailable("RA_PII_GLINER_URL not set")
         s = self.settings
-        payload = gzip.compress(json.dumps(self._body(text, labels), ensure_ascii=False).encode())
+        payload = await asyncio.to_thread(_encode_gzip, self._body(text, labels))
         try:
             async with httpx2.AsyncClient(**self._client_kwargs()) as http:
                 r = await http.post(
@@ -257,12 +268,13 @@ class Gliner:
                     data={"charset": "utf-8"},
                     headers=self._headers(),
                 )
-                task = self._answer(r).get("task_id")
-                if not task:
+                task = self._dict_answer(r).get("task_id")
+                if not isinstance(task, str) or not task.strip():
                     raise GlinerUnavailable("GLiNER accepted no task")
+                task_path = quote(task, safe="")
                 deadline = time.monotonic() + s.task_timeout
                 while True:
-                    state = self._answer(await http.get(f"{s.url}/task/{task}", headers=self._headers()))
+                    state = self._dict_answer(await http.get(f"{s.url}/task/{task_path}", headers=self._headers()))
                     if state.get("status") == "finished":
                         break
                     if state.get("status") == "failed":
@@ -270,7 +282,10 @@ class Gliner:
                     if time.monotonic() > deadline:
                         raise GlinerUnavailable("GLiNER task did not finish in time")
                     await asyncio.sleep(s.poll_seconds)
-                result = await http.get(f"{s.url}/resource/{state.get('resource_id')}", headers=self._headers())
+                resource_id = state.get("resource_id")
+                if not isinstance(resource_id, str) or not resource_id.strip():
+                    raise GlinerUnavailable("GLiNER finished without a resource id")
+                result = await http.get(f"{s.url}/resource/{quote(resource_id, safe='')}", headers=self._headers())
         except httpx2.HTTPError as e:
             raise GlinerUnavailable(type(e).__name__) from e
         return findings_from(self._answer(result), s.threshold, text)

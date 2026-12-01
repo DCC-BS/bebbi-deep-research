@@ -17,10 +17,12 @@ from dcc_backend_common.logger import get_logger
 
 from bebbi_deep_research.engine.pii import PRECHECK_LABELS, Gliner, GlinerUnavailable, PiiGate, PiiSettings
 from bebbi_deep_research.models.research import PrecheckRequest, PrivacyRequest
+from bebbi_deep_research.services.report import SOURCES_HEADING
 from bebbi_deep_research.utils.app_config import AppConfig
 
 logger = get_logger(__name__)
 MAX_FINDINGS_PER_FILE = 20
+PRECHECK_CONCURRENCY = 4
 
 
 def pii_settings(settings: AppConfig) -> PiiSettings:
@@ -41,7 +43,7 @@ def make_gate(gliner: Gliner) -> PiiGate | None:
     return PiiGate(gliner) if gliner.settings.enabled else None
 
 
-async def precheck(gliner: Gliner, request: PrecheckRequest) -> dict[str, Any]:
+async def precheck(gliner: Gliner, request: PrecheckRequest, *, max_files: int | None = None) -> dict[str, Any]:
     """Check uploaded file texts once for persons, AHV numbers, IBANs and e-mail addresses.
 
     Returns ``{"status": "clean" | "found" | "unavailable", "findings": [{file, label, text}]}``. Anony-Mate
@@ -49,11 +51,16 @@ async def precheck(gliner: Gliner, request: PrecheckRequest) -> dict[str, Any]:
     lets the user choose; the gate still checks every outgoing call of the job).
     """
     files = [f for f in request.files if f.text.strip()]
+    if max_files is not None:
+        files = files[:max_files]
     if not files:
         return {"status": "clean", "findings": []}
 
+    sem = asyncio.Semaphore(PRECHECK_CONCURRENCY)
+
     async def one(f):
-        return f.name, await gliner.detect_long(f.text, PRECHECK_LABELS)
+        async with sem:
+            return f.name, await gliner.detect_long(f.text, PRECHECK_LABELS)
 
     started = time.monotonic()
     try:
@@ -166,6 +173,21 @@ def blocked_note(gate: PiiGate | None) -> str:
         if gate.declined_more:
             note += f"\n- und {gate.declined_more} weitere"
     return note
+
+
+def attach_blocked_note(report: str, note: str) -> str:
+    """Insert `note` at the end of the report body, before `## Quellen` / `## Sources` if present.
+
+    `services/report.py` (`split_report`, `ui_markdown`) and `services/docx_export.py` rebuild the source section from
+    the `[n]` lines after `## Quellen`, so text placed after that heading would be dropped from chat and Word output.
+    """
+    if not note:
+        return report
+    matches = list(SOURCES_HEADING.finditer(report or ""))
+    if matches:
+        at = matches[-1].start()
+        return f"{report[:at].rstrip()}\n\n{note}\n\n{report[at:]}"
+    return f"{report.rstrip()}\n\n{note}\n"
 
 
 def blocked_stats(gate: PiiGate | None) -> dict[str, dict[str, int]]:

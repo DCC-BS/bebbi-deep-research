@@ -351,7 +351,7 @@ class ResearchService:
 
     async def precheck(self, request: PrecheckRequest) -> dict[str, Any]:
         """Check uploaded file texts for personal data before the job is queued (services/privacy.py)."""
-        return await precheck(self.gliner, request)
+        return await precheck(self.gliner, request, max_files=self.settings.own_max_files)
 
     async def lookup(self, chat_id: str, message_id: str, user_id: str | None) -> dict[str, str]:
         """Return the newest job that delivers into a chat message (used by the Word download action).

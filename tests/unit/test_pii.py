@@ -13,6 +13,7 @@ from bebbi_deep_research.engine.pii import (
     LABELS,
     PRECHECK_LABELS,
     Gliner,
+    GlinerUnavailable,
     PiiBlocked,
     PiiGate,
     PiiSettings,
@@ -498,3 +499,72 @@ def test_pii_settings_from_the_environment():
     assert not s.pii_enabled and not s.pii_fail_closed and s.pii_threshold == 0.6
     assert s.pii_gliner_url == "http://gliner:8000" and s.pii_trusted_mcp == ["grossrat", "data-bs"]
     assert "secret-gliner-key-123" not in str(s)
+
+
+def test_blocked_note_survives_chat_and_docx_rendering_with_sources():
+    import io
+
+    import docx
+
+    from bebbi_deep_research.services.docx_export import render_docx
+    from bebbi_deep_research.services.privacy import attach_blocked_note
+    from bebbi_deep_research.services.report import build_sources, ui_markdown
+
+    gate = gate_with(FakeGliner())
+    gate.blocked.update({"search": 2})
+    gate.declined.append({"kind": "search", "value": "Hans Muster Basel", "labels": ["Person"]})
+    note = blocked_note(gate)
+    report = "# Bericht\n\nErgebnis [1].\n\n## Quellen\n\n[1] Beispiel. https://example.ch (Stand 2026; abgerufen am 2026-12-01)\n"
+    combined = attach_blocked_note(report, note)
+    sources = build_sources(combined)
+    assert len(sources) == 1
+    chat_md = ui_markdown(combined, sources)
+    assert "*Datenschutz: 2 Suchanfragen wurden wegen Personendaten nicht gesendet.*" in chat_md
+    assert "Hans Muster Basel" in chat_md
+    assert chat_md.index("*Datenschutz:") < chat_md.index("## Quellen")
+
+    doc = docx.Document(io.BytesIO(render_docx(combined, sources, task="Test", preset="verwaltung_web", depth="quick")))
+    text = "\n".join(p.text for p in doc.paragraphs)
+    assert "Datenschutz: 2 Suchanfragen wurden wegen Personendaten nicht gesendet." in text
+    assert "Hans Muster Basel" in text
+
+
+async def test_detect_long_handles_malformed_task_answers_and_quotes_ids():
+    long_text = "Stadtklima. " * 2500
+
+    # Non-dict JSON from upload or task endpoint raises GlinerUnavailable, not AttributeError.
+    gliner_list = Gliner(
+        PiiSettings(url="http://gliner", poll_seconds=0),
+        transport=httpx2.MockTransport(lambda req: httpx2.Response(202, json=["not-a-dict"])),
+    )
+    with pytest.raises(GlinerUnavailable):
+        await gliner_list.detect_long(long_text)
+
+    # Finished task missing resource_id raises GlinerUnavailable instead of requesting /resource/None.
+    def missing_res(req: httpx2.Request) -> httpx2.Response:
+        if req.url.raw_path == b"/extract_entities/async/upload":
+            return httpx2.Response(202, json={"task_id": "t/1"})
+        if req.url.raw_path == b"/task/t%2F1":
+            return httpx2.Response(200, json={"status": "finished"})
+        return httpx2.Response(500)
+
+    seen_paths = []
+
+    def tracking_missing(req: httpx2.Request) -> httpx2.Response:
+        seen_paths.append(req.url.raw_path.decode())
+        return missing_res(req)
+
+    gliner_missing = Gliner(
+        PiiSettings(url="http://gliner", poll_seconds=0), transport=httpx2.MockTransport(tracking_missing)
+    )
+    with pytest.raises(GlinerUnavailable, match="resource id"):
+        await gliner_missing.detect_long(long_text)
+    assert seen_paths == ["/extract_entities/async/upload", "/task/t%2F1"]
+
+
+async def test_precheck_respects_max_files():
+    fake = FakeGliner()
+    gliner = Gliner(PiiSettings(url="http://gliner"), transport=httpx2.MockTransport(fake))
+    files = [PrecheckFile(name=f"f{i}.txt", text="Stadtklima") for i in range(6)]
+    res = await precheck(gliner, PrecheckRequest(files=files), max_files=2)
+    assert res == {"status": "clean", "findings": []} and len(fake.bodies) == 2

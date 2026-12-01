@@ -20,7 +20,13 @@ from bebbi_deep_research.engine.pii import Gliner
 from bebbi_deep_research.services.db import DB
 from bebbi_deep_research.services.own_sources import to_engine, without_texts
 from bebbi_deep_research.services.policy import describe_error, in_window, runs_by_day
-from bebbi_deep_research.services.privacy import blocked_note, blocked_stats, make_gate, pii_settings
+from bebbi_deep_research.services.privacy import (
+    attach_blocked_note,
+    blocked_note,
+    blocked_stats,
+    make_gate,
+    pii_settings,
+)
 from bebbi_deep_research.services.report import (
     build_sources,
     fit_delivery,
@@ -397,7 +403,7 @@ class JobRunner:
                 )
             gate = getattr(getattr(agent, "tools", None), "gate", None)
             if note := blocked_note(gate):  # the report says what was not sent because of personal data
-                res.report = f"{res.report.rstrip()}\n\n{note}\n"
+                res.report = attach_blocked_note(res.report, note)
             stats = {**res.stats, **blocked_stats(gate), "usage": res.usage}
             if not await self.db.execute(
                 "update jobs set status='done', finished=:t, report=:r, stats=:s, evidence=:e, own_sources=:os "
