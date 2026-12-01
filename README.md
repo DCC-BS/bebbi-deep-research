@@ -47,6 +47,59 @@ flowchart LR
   agents since 2026-10-13 and needs a re-run of the evaluation sets (docs/evaluation.md).
 * **config** (`config/presets.yaml`): presets, MCP servers, budgets. Mounted as ConfigMap in Kubernetes.
 
+## How a research run goes
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant P as Open WebUI pipe
+    participant G as Governance Manager
+    participant S as Research service
+    participant L as GLiNER (KIS)
+    U->>P: Question, files, knowledge bases
+    P->>G: Knowledge bases declared?
+    G-->>P: Declaration, personal data yes/no
+    Note over P,G: Not declared: left out<br/>Personal data: documents only
+    P->>S: Clarify, suggest a preset
+    S-->>P: Preset and questions
+    P->>U: Card: preset, files with personal data?
+    U->>P: Preset and answer
+    alt Ja / nicht pseudonymisieren
+        Note over P,S: Documents only
+    else Nein / mit Anony-Mate pseudonymisiert
+        P->>S: Pre-check file texts
+        S->>L: Find personal data
+        L-->>S: Findings
+        S-->>P: Findings
+        opt Findings or check failed
+            P->>U: Card: documents only or web?
+            U->>P: Choice
+        end
+    end
+    P-->>U: Questions in the chat
+    U->>P: Answers
+    P->>S: Plan
+    S-->>P: Plan with privacy note
+    P->>U: Card: approve, change, discard
+    U->>P: Approve
+    P->>S: Queue job and privacy decision
+    Note over S: Night window, 20:00 to 05:00
+    loop Each search, page URL, MCP call
+        S->>L: Check outgoing value
+        alt No personal data
+            Note over S,L: Send to web or MCP
+        else Personal data or GLiNER down
+            Note over S,L: Block, tell the model
+        end
+    end
+    S->>P: Report, sources, Datenschutz note
+    U->>P: Opens the chat next morning
+```
+The card asks for the preset and, with uploaded files, whether they hold personal data. Knowledge bases need a
+declaration in the Bebbi Bot Governance Manager (kdkp-open-web-ui); one with personal data, or the answer "Ja", means
+documents only (no web, no MCP). In the night run GLiNER checks every search query, page URL and MCP argument before
+it leaves. Details: [docs/privacy.md](docs/privacy.md).
+
 ## Own sources (files and knowledge bases)
 
 Files uploaded in the chat and knowledge bases attached to the chat or to the model are research sources next to the web (requirement A4).
