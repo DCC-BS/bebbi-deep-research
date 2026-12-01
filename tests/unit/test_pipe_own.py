@@ -252,6 +252,11 @@ def test_real_helpers_use_open_webui_functions(monkeypatch):
 # -------------------------------------------------------------------------------------------- chat flow
 def _pipe(mod, monkeypatch, service_answer=None):
     World().install(mod, monkeypatch)
+
+    async def declared(kb_id):  # governance: every knowledge base declared without personal data
+        return "declared", False
+
+    monkeypatch.setattr(mod, "_owui_declaration", declared)
     pipe, calls = mod.Pipe(), []
     pipe.valves.POLL_SECONDS = 0
 
@@ -259,6 +264,8 @@ def _pipe(mod, monkeypatch, service_answer=None):
         calls.append((method, path, body))
         if path == "/clarify":
             return {"questions": [], "assumptions": []}
+        if path == "/privacy/check":
+            return {"status": "clean", "findings": []}
         if path == "/plans":
             return {
                 "draft_id": "d1",
@@ -272,7 +279,7 @@ def _pipe(mod, monkeypatch, service_answer=None):
                 "own_sources": {
                     "files": [{"name": "merkblatt.pdf", "chars": 4700, "cut": False}],
                     "collections": [{"name": "Beschaffung"}],
-                    "notes": ["Wissensbasis „Geheim“ ist für Sie nicht lesbar und wird nicht verwendet."],
+                    "notes": ["Wissensspeicher „Geheim“ ist für Sie nicht lesbar und wird nicht verwendet."],
                     "mode": "prefer",
                 },
             }
@@ -308,16 +315,16 @@ def test_first_turn_sends_previews_and_the_plan_lists_the_sources(monkeypatch):
             __files__=files,
         )
     )
-    clarify, plan = calls[0], calls[1]
+    clarify, plan = calls[0], next(c for c in calls if c[1] == "/plans")
     assert clarify[1] == "/clarify" and clarify[2]["own_sources"]["files"][0]["name"] == "merkblatt.pdf"
     assert len(plan[2]["own_sources"]["files"][0]["text"]) == 1500 and plan[2]["own_sources"]["collections"] == [
         {"id": "kb1", "name": "Beschaffung"}
     ]
     assert (
-        "*Eigene Quellen:* Datei „merkblatt.pdf“ (4'700 Zeichen); Wissensbasis „Beschaffung“. Sie werden zuerst verwendet"
+        "*Eigene Quellen:* Datei „merkblatt.pdf“ (4'700 Zeichen); Wissensspeicher „Beschaffung“. Sie werden zuerst verwendet"
         in out
     )
-    assert "*Hinweis:* Wissensbasis „Geheim“ ist für Sie nicht lesbar" in out
+    assert "*Hinweis:* Wissensspeicher „Geheim“ ist für Sie nicht lesbar" in out
 
 
 def test_approval_sends_the_whole_text_and_night_message_names_the_sources(monkeypatch):

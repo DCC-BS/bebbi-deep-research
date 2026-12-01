@@ -153,7 +153,7 @@ class FocusEngine:
                 out = f"[{src.id}] {src.title}{' (' + src.date + ')' if src.date else ''}\n{text}"
             elif name in O.OWN_TOOLS and self.ctx.own:
                 await self.ctx.emit(
-                    "status", "Lese eigene Quellen" if name == "read_upload" else "Durchsuche Wissensbasis"
+                    "status", "Lese eigene Quellen" if name == "read_upload" else "Durchsuche Wissensspeicher"
                 )
                 out, added = await O.call(name, args, self.ctx.own, reg, self.llm, question)
             elif name in routes:

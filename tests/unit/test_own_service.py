@@ -288,8 +288,8 @@ async def test_retriever_errors_are_raised_for_the_tool_to_report(tmp_path):
 # ------------------------------------------------------------------------------------------------ labels
 def test_labels_for_own_sources():
     assert source_label("upload") == "Hochgeladene Datei" and source_label("upload", de=False) == "Uploaded file"
-    assert source_label("knowledge:Beschaffung und Personal") == "Wissensbasis Beschaffung und Personal"
-    assert source_label("knowledge") == "Wissensbasis"
+    assert source_label("knowledge:Beschaffung und Personal") == "Wissensspeicher Beschaffung und Personal"
+    assert source_label("knowledge") == "Wissensspeicher"
     for kind in ("upload", "knowledge:X", "knowledge"):
         assert "mcp" not in source_label(kind).lower()
 
@@ -320,7 +320,7 @@ def test_source_events_and_word_file_use_the_labels():
     ev = owui_source_events(sources)
     assert (
         "Quelle: Hochgeladene Datei" in ev[0]["data"]["document"][0]
-        and "Quelle: Wissensbasis Personal" in ev[1]["data"]["document"][0]
+        and "Quelle: Wissensspeicher Personal" in ev[1]["data"]["document"][0]
     )
     assert ev[1]["data"]["metadata"][0]["source"] == "quelle-2"  # no URL: a stable id, never an invented link
     import io
@@ -335,7 +335,7 @@ def test_source_events_and_word_file_use_the_labels():
     text = "\n".join(
         [p.text for p in doc.paragraphs] + [c.text for t in doc.tables for row in t.rows for c in row.cells]
     )
-    assert "Hochgeladene Datei" in text and "Wissensbasis Personal" in text and "mcp" not in text.lower()
+    assert "Hochgeladene Datei" in text and "Wissensspeicher Personal" in text and "mcp" not in text.lower()
     assert re.search(r"Eigene Dokumente", text)
 
 

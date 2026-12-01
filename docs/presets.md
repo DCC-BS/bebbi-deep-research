@@ -68,7 +68,7 @@ focus engine), `focus_words` (typical report length). A preset may override sing
 Own sources work in both engines. Focus engine: tools `read_upload` and `knowledge_search`, small uploads are read directly. Pipeline
 engine: in every sub-question the best matching uploads and the knowledge hits are extracted into evidence cards before the web and MCP routes
 (in `only` mode instead of them). Source kinds in the ledger: `upload`, `knowledge:<knowledge base>`; labels "Hochgeladene Datei" and
-"Wissensbasis <Name>". The shipped preset `dokumente` ("Eigene Dokumente") is the `only` example.
+"Wissensspeicher <Name>". The shipped preset `dokumente` ("Eigene Dokumente") is the `only` example.
 
 ## Add a preset
 

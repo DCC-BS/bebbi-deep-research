@@ -109,6 +109,13 @@ class AppConfig(AbstractAppConfig):
     own_max_files: int = Field(default=10, ge=0, description="Uploaded files per research")
     own_max_file_chars: int = Field(default=2_000_000, ge=1, description="Extracted text per file; longer is cut")
     own_max_collections: int = Field(default=5, ge=0, description="Knowledge bases per research")
+    pii_enabled: bool = Field(default=True, description="Check every outgoing search, fetch URL and MCP call")
+    pii_gliner_url: str = Field(default="", description="dcc-gliner-api base URL (RA_PII_GLINER_URL)")
+    pii_gliner_key: str = ""
+    pii_threshold: float = Field(default=0.5, gt=0, le=1, description="GLiNER confidence that counts as a finding")
+    pii_fail_closed: bool = Field(default=True, description="Block outgoing calls while GLiNER cannot be asked")
+    pii_timeout_seconds: float = Field(default=15.0, gt=0, description="Timeout of one GLiNER request")
+    pii_trusted_mcp: list[str] = Field(default_factory=list, description="MCP servers whose arguments go unchecked")
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -172,6 +179,10 @@ class AppConfig(AbstractAppConfig):
             "own_max_files": env.get("RA_OWN_MAX_FILES"),
             "own_max_file_chars": env.get("RA_OWN_MAX_FILE_CHARS"),
             "own_max_collections": env.get("RA_OWN_MAX_COLLECTIONS"),
+            "pii_enabled": env.get("RA_PII_ENABLED"),
+            "pii_threshold": env.get("RA_PII_THRESHOLD"),
+            "pii_fail_closed": env.get("RA_PII_FAIL_CLOSED"),
+            "pii_timeout_seconds": env.get("RA_PII_TIMEOUT_SECONDS"),
         }
         return cls.model_validate(
             {
@@ -194,6 +205,9 @@ class AppConfig(AbstractAppConfig):
                     or (f"{env.get('OWUI_URL', '').rstrip('/')}{DELIVERY_PATH}" if env.get("OWUI_URL") else "")
                 ),
                 "owui_delivery_secret": env.get("OWUI_DELIVERY_SECRET", ""),
+                "pii_gliner_url": env.get("RA_PII_GLINER_URL", "").strip().rstrip("/"),
+                "pii_gliner_key": env.get("RA_PII_GLINER_KEY", ""),
+                "pii_trusted_mcp": [x.strip() for x in env.get("RA_PII_TRUSTED_MCP", "").split(",") if x.strip()],
                 **{k: v for k, v in optional.items() if v},
             }
         )
@@ -212,5 +226,9 @@ class AppConfig(AbstractAppConfig):
             f"timezone={self.timezone}, "
             f"workers={self.workers}, day_workers={self.day_workers}, quota_per_day={self.quota_per_day}, "
             f"owui_url={self.owui_url}, owui_api_key={log_secret(self.owui_api_key)}, "
-            f"owui_delivery_url={self.owui_delivery_url}, owui_delivery_secret={log_secret(self.owui_delivery_secret)})"
+            f"owui_delivery_url={self.owui_delivery_url}, "
+            f"owui_delivery_secret={log_secret(self.owui_delivery_secret)}, "
+            f"pii_enabled={self.pii_enabled}, pii_gliner_url={self.pii_gliner_url}, "
+            f"pii_gliner_key={log_secret(self.pii_gliner_key)}, pii_threshold={self.pii_threshold}, "
+            f"pii_fail_closed={self.pii_fail_closed}, pii_trusted_mcp={','.join(self.pii_trusted_mcp)})"
         )

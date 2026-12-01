@@ -145,10 +145,11 @@ class Config:
                 return p.name
         return mix_name(style, bool(web), own, wanted["mcp"])
 
-    def describe_selection(self, name: str, own_attached: bool = True) -> str:
+    def describe_selection(self, name: str, own_attached: bool = True, own_only: bool = False) -> str:
         """Short German line for the plan and the Word file: sources and report style of preset `name`.
 
         `own_attached=False`: the chat has no files or knowledge bases, so the line does not mention them.
+        `own_only`: the personal-data decision limited the research to the own sources (docs/privacy.md).
         """
         p = self.preset(name)
         if p is None or not self.styles:
@@ -160,6 +161,9 @@ class Config:
         own = {"prefer": "eigene Dokumente zuerst", "only": "nur eigene Dokumente", "off": ""}.get(
             sel.get("own", ""), ""
         )
+        if own_only:
+            sel = {**sel, "own": "only"}
+            own = "nur eigene Dokumente"
         if sel.get("own") == "only":
             names = []
         names += [own] if own and own_attached else []

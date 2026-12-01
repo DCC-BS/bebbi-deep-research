@@ -399,6 +399,8 @@ def _card_pipe(mod, answers: list):
             return {"draft_id": "d1", "plan": {**PLAN, "title": f"T{len(calls)}"}}
         if path == "/clarify":
             return {"questions": [], "assumptions": []}
+        if path == "/privacy/check":
+            return {"status": "clean", "findings": []}
         return {"job_id": "j1", "when": body["when"], "window": "20:00-05:00"}
 
     async def call(event):
@@ -730,6 +732,7 @@ def test_the_card_asks_each_data_source_then_web_files_knowledge_style_and_depth
         "src:grossrat": "Ja",
         "src:data-bs": "Ja",
         "src:web": "Nein",
+        "pii": "Nein, keine Personendaten",
         "style": "Ausführliche Analyse",
         "depth": "Gründlich",
     }
@@ -737,17 +740,18 @@ def test_the_card_asks_each_data_source_then_web_files_knowledge_style_and_depth
     card = asked[0]
     assert card["type"] == "request:user_input"
     qs = card["data"]["questions"]
-    assert [q["id"] for q in qs] == ["src:grossrat", "src:data-bs", "src:web", "files", "kb", "style", "depth"]
+    assert [q["id"] for q in qs] == ["src:grossrat", "src:data-bs", "src:web", "files", "pii", "kb", "style", "depth"]
     # the recommendation comes first (the card marks it): the suggested sources yes, the others no
     assert [o["label"] for o in qs[0]["options"]] == ["Ja", "Nein"] and [o["label"] for o in qs[1]["options"]] == [
         "Nein",
         "Ja",
     ]
     assert qs[0]["header"] == "Grosser Rat Basel-Stadt" and "Geschäfte seit 1973" in qs[0]["question"]
-    assert "Bericht.pdf" in qs[3]["question"] and "«Richtlinien»" in qs[4]["question"]
-    assert [o["label"] for o in qs[6]["options"]] == ["Standard", "Schnell", "Gründlich"]  # the default depth first
-    assert "Schnell: 1 Recherche-Runde, bis 8 Abfragen, Kurzantwort ca. 600 Wörter." in qs[6]["question"]
-    assert "Kurze Verwaltungsantwort: Plan: Checkliste" in qs[5]["question"]  # option texts are cut to one line
+    assert "Bericht.pdf" in qs[3]["question"] and "«Richtlinien»" in qs[5]["question"]
+    assert qs[4]["question"].startswith("Enthalten die hochgeladenen Dateien Personendaten?")
+    assert [o["label"] for o in qs[7]["options"]] == ["Standard", "Schnell", "Gründlich"]  # the default depth first
+    assert "Schnell: 1 Recherche-Runde, bis 8 Abfragen, Kurzantwort ca. 600 Wörter." in qs[7]["question"]
+    assert "Kurze Verwaltungsantwort: Plan: Checkliste" in qs[6]["question"]  # option texts are cut to one line
     resolve = next(c for c in calls if c[1] == "/options/resolve")[2]
     assert resolve == {
         "web": False,
@@ -759,7 +763,8 @@ def test_the_card_asks_each_data_source_then_web_files_knowledge_style_and_depth
     plan = next(c for c in calls if c[1] == "/plans")
     assert plan[2]["preset"] == "mix:x" and plan[2]["depth"] == "deep"
     assert plan[2]["own_sources"]["files"] == [{"name": "Bericht.pdf"}]
-    assert "Quellen: Grosser Rat Basel-Stadt" in out
+    # the knowledge base has no readable declaration here (GOVERNANCE_OFF=only): documents only
+    assert "Quellen: nur eigene Dokumente · Bericht:" in out and "Grosser Rat" not in out.split("Tiefe:")[-1]
 
 
 def test_switched_off_files_or_knowledge_are_not_sent_and_documents_only_is_derived():
@@ -804,7 +809,7 @@ def test_no_source_asks_again_and_no_answer_starts_nothing():
 def test_the_selection_survives_the_clarifying_questions():
     mod = load_pipe()
     own = {"files": [{"name": "a.pdf"}], "collections": [{"name": "KB"}], "notes": []}
-    pick = {"src:web": "Nein", "kb": "Nein", "depth": "Schnell"}
+    pick = {"src:web": "Nein", "pii": "Nein, keine Personendaten", "kb": "Nein", "depth": "Schnell"}
     first, calls, asked, events = _run(mod, [pick], own=own, questions=["Zeitraum?"])
     assert "Zeitraum?" in first
     body = {

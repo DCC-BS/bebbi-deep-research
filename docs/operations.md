@@ -77,6 +77,25 @@ delivery and the Word file). See [Retention](#job-lifecycle-and-restarts). Knowl
 variables a knowledge base cannot be used (the tool reports "not reachable" to the model and the report says so under open points).
 Access rules and limits: [integration.md](integration.md#5b-own-sources-uploaded-files-and-knowledge-bases-requirement-a4).
 
+### Personal data
+
+Every search query, fetch URL and MCP call of a job is checked with GLiNER before it leaves the service; uploaded files
+are checked once before the job is queued. Rules, flow and audit: [privacy.md](privacy.md).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RA_PII_ENABLED` | `true` | check outgoing values; `false` sends everything unchecked (local stacks without GLiNER) |
+| `RA_PII_GLINER_URL` | empty | dcc-gliner-api base URL (KIS: `https://api.kdkp.intranet.bs.ch/kis/gliner`). Empty while enabled: every outgoing call is blocked (logged at start) |
+| `RA_PII_GLINER_KEY` **S** | empty | bearer key of the GLiNER API |
+| `RA_PII_THRESHOLD` | `0.5` | confidence from which an entity counts (the Open WebUI hook's value) |
+| `RA_PII_FAIL_CLOSED` | `true` | GLiNER unreachable, erroneous or unconfigured: block the call (`false`: send it unchecked) |
+| `RA_PII_TIMEOUT_SECONDS` | `15` | timeout of one GLiNER request |
+| `RA_PII_TRUSTED_MCP` | empty | comma-separated MCP servers (names in `presets.yaml`) whose arguments are not checked |
+
+A blocked call is logged as `outgoing value blocked: personal data` with `kind` (search, fetch, mcp) and the labels,
+never the value; a failed check as `pii check failed`. GLiNER down with fail-closed means a job researches nothing
+outside its own sources and usually ends with "keine Quellen gefunden": watch `research_pii_check_errors_total`.
+
 ### Queue and window
 
 | Variable | Default | Meaning |
@@ -277,6 +296,7 @@ hosts, never search queries, page paths or document text:
 | Job `queued` forever inside the window | all workers busy (`RA_WORKERS`), or no replica running |
 | Report not in the chat | `delivery` field of the job: `failed: HTTP 401` = wrong `OWUI_DELIVERY_SECRET`; `HTTP 404` = route missing (image without the `dr_delivery` hook or `DCC_DEEP_RESEARCH_DELIVERY_SECRET` unset) or chat/message not found; `HTTP 403` = the message is not the one the pipe queued for this job (marker gone, other user, other model prefix); `skipped` = no `OWUI_URL`/`OWUI_DELIVERY_SECRET`. The user gets the report by writing again in that chat |
 | Many `503` from the MCP servers | the shared front proxy of the `*.bs.ch` hosts returns bursts of 503 (all hosts at once, minutes long). The MCP client retries each request up to 6 times over about 45 s, re-opens the session after a 404 and falls back to web search for 2 minutes after three failed connects. Nothing to do on our side except monitoring `/healthz` of the hosts (see [mcp-servers.md](mcp-servers.md)); runs complete anyway, with fewer MCP sources |
+| Reports with few or no web sources, "Datenschutz: … nicht gesendet" at the end | the personal-data gate blocked calls: `outgoing value blocked: personal data` (the model put names into queries) or `pii check failed` (GLiNER down or a wrong `RA_PII_GLINER_KEY`; fail closed). `stats.pii_blocked` / `stats.pii_unchecked` in `GET /jobs/{id}` ([privacy.md](privacy.md)) |
 | Reports with few or no web sources | log lines `search failed` / `fetch failed` with `reason` (HTTP status or error type) and `host`; `401`/`403` (logged as errors) mean a wrong `RA_SEARCH_KEY` / `RA_FIRECRAWL_KEY`, `429` an exhausted quota, `5xx` an outage. `GET /jobs/{id}` shows the counts of one run under `stats.tool_errors` (e.g. `{"search:429": 4}`) |
 | Reports without MCP sources | the MCP host is unreachable from the pod (proxy / NO_PROXY, NetworkPolicy), or `enabled: false` |
 | Empty answers from the LLM | thinking tokens count against `max_completion_tokens`; the engine retries once with double the budget. Check that `RA_LLM_EXTRA_BODY_FAST` keeps thinking off for the fast role |

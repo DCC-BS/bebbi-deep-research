@@ -266,7 +266,7 @@ async def knowledge_search(own: OwnSources, args: dict, reg: Registry) -> tuple[
             key=f"knowledge:{cid}:{fid}",
         )
         added.append(src)
-        out.append(f"[{src.id}] {src.title} (Wissensbasis {c.name}{', ' + src.date if src.date else ''})\n{text}")
+        out.append(f"[{src.id}] {src.title} (Wissensspeicher {c.name}{', ' + src.date if src.date else ''})\n{text}")
     body = "\n\n".join(out + errors)
     return (body[:OUT_CHARS] + "\n... [truncated]") if len(body) > OUT_CHARS else body, added
 

@@ -12,6 +12,8 @@ HELP = {
     "research_llm_retries_total": "LLM requests retried after a timeout, dropped connection, 5xx or 429",
     "research_tool_errors_total": "Failed web searches and page fetches by HTTP status or error type",
     "research_mcp_errors_total": "MCP request retries, failed connects and tool errors by server host",
+    "research_pii_blocked_total": "Outgoing searches, fetch URLs and MCP calls not sent (personal data or check down)",
+    "research_pii_check_errors_total": "Personal-data checks that failed (GLiNER unreachable or erroneous)",
     "research_llm_requests_running": "LLM and embedding requests in flight (RA_LLM_CONCURRENCY caps it)",
     "research_llm_requests_waiting": "LLM and embedding requests waiting for a free slot",
 }

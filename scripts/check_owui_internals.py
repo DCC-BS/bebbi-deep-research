@@ -48,6 +48,8 @@ async def main(user_id: str, file_id: str, kb_id: str, chat_id: str = "") -> Non
     file = await pipe._owui_file(user, file_id)
     print("file:", file.filename, file.created_at, (file.meta or {}).get("name"), type(file.data).__name__)
     print("knowledge base:", (await pipe._owui_knowledge(user, kb_id)).name)
+    # governance declaration (open_webui.internal.db.get_async_db_context, bebbi_bot_governance.store if installed)
+    print("declaration:", await pipe._owui_declaration(kb_id))
     # the chat state after context compaction (Open WebUI 0.12.4): the stored parent message of a user message
     chat = await Chats.get_chat_by_id(chat_id) if chat_id else None
     if chat is not None:

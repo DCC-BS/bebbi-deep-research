@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from bebbi_deep_research.engine.config import load_config
+from bebbi_deep_research.engine.config import load_config, mix_name
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -52,6 +52,9 @@ def test_a_mixed_preset_uses_exactly_the_ticked_sources_and_their_rules():
     assert "Bericht: Kurze Verwaltungsantwort" in cfg.describe_selection(name)
     assert "eigene Dokumente" in cfg.describe_selection(name)
     assert "eigene Dokumente" not in cfg.describe_selection(name, own_attached=False)
+    # the personal-data decision limited the job to the own sources: the line does not name the web
+    limited = cfg.describe_selection(wide_name := mix_name("analyse", True, "prefer", ["grossrat"]), own_only=True)
+    assert limited.startswith("Quellen: nur eigene Dokumente · Bericht:") and wide_name.startswith("mix:")
 
 
 def test_wrong_selections_and_names_are_refused():

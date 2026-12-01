@@ -73,9 +73,9 @@ def prepare(
         seen.add(c.id)
         if len(cols) >= settings.own_max_collections:
             limit = settings.own_max_collections
-            notes.append(f"Wissensbasis „{c.name or c.id}“ wird nicht verwendet: höchstens {limit} pro Recherche.")
+            notes.append(f"Wissensspeicher „{c.name or c.id}“ wird nicht verwendet: höchstens {limit} pro Recherche.")
             continue
-        cols.append({"id": c.id, "name": c.name or "Wissensbasis"})
+        cols.append({"id": c.id, "name": c.name or "Wissensspeicher"})
     base = own.base_url.rstrip("/") if own.base_url.startswith(("http://", "https://")) else ""
     stored = {"files": files, "collections": cols, "base_url": base, "notes": notes}
     return (stored if files or cols else None), describe(stored)

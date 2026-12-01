@@ -28,7 +28,7 @@ SOURCE_LABELS = {
         "Statistical Office Basel-Stadt (statistik.bs.ch)",
     ),
     "upload": ("Hochgeladene Datei", "Uploaded file"),
-    "knowledge": ("Wissensbasis", "Knowledge base"),
+    "knowledge": ("Wissensspeicher", "Knowledge base"),
 }
 
 
@@ -36,7 +36,7 @@ def source_label(kind: str, de: bool = True) -> str:
     """Return the display label of a source kind.
 
     'mcp:grossrat' -> 'Grosser Rat Basel-Stadt (Geschäfte und Dokumente)'; unknown servers -> 'Fachdatenbank';
-    'upload' -> 'Hochgeladene Datei'; 'knowledge:Name' -> 'Wissensbasis Name'.
+    'upload' -> 'Hochgeladene Datei'; 'knowledge:Name' -> 'Wissensspeicher Name'.
     """
     if kind in SOURCE_LABELS:
         return SOURCE_LABELS[kind][0 if de else 1]

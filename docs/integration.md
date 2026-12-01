@@ -72,6 +72,8 @@ Or in the UI: Admin Panel, Functions, "+", paste `pipe/deep_research.py` (and `p
 | `OWN_SOURCES` | `true` | use the chat's uploaded files and knowledge bases as sources (section 5b); `false` ignores them |
 | `PUBLIC_URL` | empty | public base URL of Open WebUI for the links to uploaded files; empty = Open WebUI's `WEBUI_URL` setting, else the request URL. Set `WEBUI_URL` in production |
 | `OWN_MAX_FILES`, `OWN_MAX_FILE_CHARS` | `10`, `2000000` | files per research and extracted characters per file the pipe sends (the service applies its own limits too, [operations.md](operations.md)) |
+| `ANONYMATE_URL` | empty | link to Anony-Mate in the card's personal-data question ([privacy.md](privacy.md)); empty: no link |
+| `GOVERNANCE_OFF` | `only` | knowledge bases when the governance tables are missing: `only` (usable, documents only), `allow` (usable, web too), `refuse` (not usable) |
 
 ## 3. Report delivery (night run) and the admin service account
 
@@ -162,6 +164,10 @@ The manifold creates the model "Deep Research" (`bebbi_deep_research.auto`) auto
      names found. Without attachments "Nein" comes first and "Ja" says how to attach them (files: "+" or drag and drop;
      knowledge base: "#"); picking "Ja" without attachments ends the turn with that instruction. What is switched off is
      not sent to the service (also not on submit). Documents on and every other source off: own sources only;
+   - with uploaded files: whether they hold personal data ("Nein", "Mit Anony-Mate pseudonymisiert und geprüft",
+     "Ja / möchte nicht pseudonymisieren"). "Ja" means documents only; otherwise the files are checked with GLiNER
+     (`POST /privacy/check`) and findings are shown on a second card. Knowledge bases without a governance declaration
+     are not used. Rules and flow: [privacy.md](privacy.md);
    - report style (`choices.styles`, with what the plan and the report look like) and depth (rounds, tool calls, length).
 
    No source at all: the card is shown again with a hint (at most three times). `POST /options/resolve` turns the
@@ -314,7 +320,7 @@ Verified against Open WebUI v0.11.4, see section 7, scenarios 9 to 13.
    job (clarify, plan, approval; the approval collects again, so the latest attachments count) it gathers the file items and collection items
    of `__files__` plus the model's knowledge, and checks each id with Open WebUI's own functions in-process: files with `Files.get_file_by_id`
    + `has_access_to_file`, knowledge bases with `filter_accessible_collections` (plus: the knowledge base must exist). What is not readable is
-   dropped and named in a remark ("Wissensbasis ... ist für Sie nicht lesbar"), never with content. If the check itself fails, nothing is used
+   dropped and named in a remark ("Wissensspeicher ... ist für Sie nicht lesbar"), never with content. If the check itself fails, nothing is used
    (fail closed). The extracted text always comes from the file record, never from the browser's payload. The plan step sends only the first
    1,500 characters of each file; the approval sends the whole text (cut at 2,000,000 characters). Links: `<public base>/api/v1/files/<id>/content`,
    public base = valve `PUBLIC_URL`, else the `webui.url` setting (`WEBUI_URL`), else the request URL.
@@ -337,7 +343,7 @@ Verified against Open WebUI v0.11.4, see section 7, scenarios 9 to 13.
 5. **Presets**: `own_sources: prefer | only | off` (default `prefer`: own documents first, web and data tools for the rest). `only` removes the
    web and MCP tools and the web discovery of the planner (preset `dokumente`, "Deep Research · Eigene Dokumente"); without any readable
    own source the service answers HTTP 422 with a message for the user. `off` ignores attachments (and says so in the plan).
-6. **Labels and links**: the source list says "Hochgeladene Datei" or "Wissensbasis <name>" (previews, Word file); never "MCP". The link is the
+6. **Labels and links**: the source list says "Hochgeladene Datei" or "Wissensspeicher <name>" (previews, Word file); never "MCP". The link is the
    file route above (the user can open it exactly when Open WebUI lets them read the file); without a base URL the source is listed with
    "keine öffentliche URL".
 
@@ -357,6 +363,8 @@ Verified against Open WebUI v0.11.4, see section 7, scenarios 9 to 13.
 
 * Pipe to service: cluster-internal HTTP (valve `SERVICE_URL`).
 * Service to Open WebUI: `OWUI_URL`, cluster-internal, must be in `NO_PROXY`.
+* Service to GLiNER (`RA_PII_GLINER_URL`, KIS on `*.intranet.bs.ch`, port 443): every search, fetch and MCP call waits
+  for it; unreachable blocks them all ([privacy.md](privacy.md)).
 * Service to vLLM, Firecrawl, Postgres: cluster-internal, in `NO_PROXY`. Serper and the MCP servers go through the
   proxy unless they are reachable directly. See [operations.md](operations.md#proxy).
 

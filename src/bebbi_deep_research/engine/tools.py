@@ -13,6 +13,7 @@ import httpx2
 from dcc_backend_common.logger import get_logger
 
 from . import metrics
+from .pii import PiiGate, strings, url_text
 from .tlds import TLDS
 from .vectors import scores
 
@@ -103,12 +104,21 @@ class Tools:
     Attributes:
         errors: Failed calls of this research by ``"<tool>:<reason>"`` (reason: HTTP status, exception name or
             ``bad_json``), e.g. ``{"search:429": 2}``.
+        gate: The personal-data check of every query and fetch URL (engine/pii.py); None checks nothing.
     """
 
-    def __init__(self, search_url: str, search_key: str, firecrawl_url: str, firecrawl_key: str = ""):
+    def __init__(
+        self,
+        search_url: str,
+        search_key: str,
+        firecrawl_url: str,
+        firecrawl_key: str = "",
+        gate: PiiGate | None = None,
+    ):
         """Create the HTTP client for search and fetch."""
         self.search_url, self.search_key = search_url, search_key
         self.firecrawl_url, self.firecrawl_key = firecrawl_url, firecrawl_key
+        self.gate = gate
         self.http = httpx2.AsyncClient(timeout=httpx2.Timeout(connect=10, read=150, write=30, pool=60))
         self.errors: Counter[str] = Counter()
 
@@ -127,7 +137,12 @@ class Tools:
 
         A failure (HTTP status other than 200, transport error, unreadable body) returns [] and is counted in
         `errors` and logged, so a wrong key or an exhausted quota shows up instead of looking like "no results".
+
+        Raises:
+            PiiBlocked: If the query contains personal data (or the check failed); nothing was sent.
         """
+        if self.gate is not None:
+            await self.gate.check("search", q)
         body = {"q": q, "num": num, "gl": "ch", "hl": lang if lang in ("de", "fr", "it", "en") else "de"}
         try:
             r = await self.http.post(self.search_url, json=body, headers={"X-API-KEY": self.search_key})
@@ -163,9 +178,14 @@ class Tools:
 
         A failed scrape (HTTP status other than 200, transport error, unreadable body) returns empty strings and is
         counted in `errors` and logged with the page's host.
+
+        Raises:
+            PiiBlocked: If the URL contains personal data (or the check failed); nothing was sent.
         """
         if not fetchable(url):
             return "", "", ""
+        if self.gate is not None:
+            await self.gate.check("fetch", url_text(url), shown=url)
         try:
             r = await self.http.post(
                 f"{self.firecrawl_url}/v2/scrape",
@@ -254,6 +274,7 @@ class MCPClient:
         timeout: float = 120,
         retries: int | None = None,
         deadline: float | None = None,
+        gate: PiiGate | None = None,
     ):
         """Create the client (the session opens on the first request).
 
@@ -264,8 +285,10 @@ class MCPClient:
             retries: Attempts per request (default RETRIES).
             deadline: time.monotonic() value after which no further attempt is made (connecting at job start
                 must not take minutes).
+            gate: The personal-data check of every tool call's string arguments; None checks nothing (a trusted
+                server, RA_PII_TRUSTED_MCP).
         """
-        self.url, self.allow = url, set(allow or [])
+        self.url, self.allow, self.gate = url, set(allow or []), gate
         self.host = urlparse(url).hostname or ""
         self.retries, self.deadline = retries or self.RETRIES, deadline
         self._lock = threading.RLock()  # request ids and the session are shared by the threads of one job
@@ -375,7 +398,13 @@ class MCPClient:
 
         A result flagged isError is raised (and retried once: the Grossrat server reports transient overload
         this way), so it never becomes a source.
+
+        Raises:
+            PiiBlocked: If a string argument contains personal data (or the check failed); nothing was sent.
         """
+        if self.gate is not None:
+            values = list(strings(arguments))
+            self.gate.check_sync("mcp", "\n".join(values), shown=f"{name}: {', '.join(values)}")
         for attempt in range(2):
             res = self._rpc("tools/call", {"name": name, "arguments": arguments})
             text = "\n".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text")

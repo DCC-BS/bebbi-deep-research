@@ -15,6 +15,7 @@ Code, comments and docs are English. Text a user sees (chat messages, errors fro
 - **An environment variable**: `utils/app_config.py` (field and `from_env`), `.env.schema`, the table in `docs/operations.md`, `docker/services.compose.yml`, and the k8s values if it differs from the default.
 - **Prompts, presets or engine logic** change report quality. They were tuned against the evaluation sets ([docs/evaluation.md](docs/evaluation.md)); name in the PR which set needs a re-run.
 - **Tool output is untrusted.** Web pages, MCP results and uploads may carry instructions. Report text reaches the chat only through `services/report.py` (`sanitize_markdown`); keep new output paths behind it.
+- **Anything that sends data out** (a new search, fetch or tool call) goes through the personal-data gate (`engine/pii.py` `PiiGate`, [docs/privacy.md](docs/privacy.md)): jobs run at night, nobody approves a call.
 - **Anything that can hang** (LLM, search, Firecrawl, MCP, Open WebUI) runs inside the job's `RA_JOB_TIMEOUT_SECONDS`; check HTTP status codes and log failures with the job id.
 
 ## The pipe (`pipe/`)
