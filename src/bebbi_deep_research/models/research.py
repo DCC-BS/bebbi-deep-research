@@ -55,7 +55,7 @@ class PrivacyRequest(BaseModel):
     continue_with_web: bool | None = None  # after findings: the user's choice (None: not asked)
     knowledge: list[PrivacyKnowledge] = Field(default_factory=list, max_length=50)
     own_only: bool = False
-    reason: str = Field("", max_length=500)  # why own_only (German, for the plan card and the log)
+    reason: str = Field("", max_length=1000)  # why own_only (German, for the plan card and the log)
     at: float | None = None  # when the user answered (epoch seconds)
 
 

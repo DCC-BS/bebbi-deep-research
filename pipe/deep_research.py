@@ -210,7 +210,18 @@ async def _owui_declaration(kb_id: str) -> tuple[str, bool | None]:
         return "unknown", None
 
 
-async def govern_knowledge(own: dict | None, governance_off: str = "only") -> tuple[dict | None, list[dict]]:
+GOVERNANCE_PATH = "/bebbi-bot/governance"  # the Governance Manager's page in Open WebUI (kdkp-open-web-ui)
+
+
+def declare_hint(manager_url: str = "") -> str:
+    """Who has to act when a knowledge base has no declaration (German, gender-neutral)."""
+    where = f" ({manager_url.strip()})" if manager_url.strip() else ""
+    return f"Wer den Wissensspeicher verwaltet, muss ihn zuerst im Bebbi Bot Governance Manager{where} deklarieren."
+
+
+async def govern_knowledge(
+    own: dict | None, governance_off: str = "only", manager_url: str = ""
+) -> tuple[dict | None, list[dict]]:
     """Apply the governance rule to the knowledge bases of `own`.
 
     Not declared: not usable in Deep Research (dropped, with a note). Declared with personal data: usable, the job
@@ -228,7 +239,8 @@ async def govern_knowledge(own: dict | None, governance_off: str = "only") -> tu
         used = state == "declared" or (state == "unknown" and governance_off != "refuse")
         if state == "undeclared":
             notes.append(
-                f"Wissensspeicher «{c['name']}» ist nicht deklariert und kann in Deep Research nicht verwendet werden."
+                f"Wissensspeicher «{c['name']}» ist nicht deklariert und kann in Deep Research nicht verwendet werden. "
+                + declare_hint(manager_url)
             )
         elif not used:
             notes.append(
@@ -611,7 +623,7 @@ def _plain(value, limit: int = 1000) -> str:
 def _privacy_lines(privacy: dict | None, own: dict | None) -> list[str]:
     """The plan line about personal data: documents only and why, or that outgoing calls are checked."""
     if privacy and privacy.get("own_only"):
-        why = _plain(privacy.get("reason") or "", 300).rstrip(".")
+        why = _plain(privacy.get("reason") or "", 500).rstrip(".")
         return [
             "*Datenschutz:* Es wird nur in Ihren eigenen Quellen recherchiert, ohne Websuche und Fachdatenbanken."
             + (f" Grund: {why}." if why else "")
@@ -696,8 +708,8 @@ PII_REASONS = {  # the plan says "Grund: <reason>."
     "found": "In den hochgeladenen Dateien wurden Personendaten erkannt",
     "unavailable": "Die hochgeladenen Dateien konnten nicht auf Personendaten geprüft werden",
     "knowledge": "Wissensspeicher {names} ist als Wissensspeicher mit Personendaten deklariert",
-    "knowledge_unknown": "Für Wissensspeicher {names} kann nicht geprüft werden, ob er Personendaten enthält "
-    "(keine Governance-Deklaration lesbar)",
+    "knowledge_unknown": "Für Wissensspeicher {names} kann nicht geprüft werden, ob er Personendaten enthält. "
+    "{declare}",
 }
 WEB_ON, DOCS_ONLY = "Mit Websuche weiter", "Nur in den Dokumenten recherchieren"
 MAX_SHOWN_FINDINGS = 8
@@ -939,11 +951,21 @@ class Pipe:
         if not self.valves.OWN_SOURCES or not (user or {}).get("id"):
             return None, []
         own, records = await govern_knowledge(
-            await self._collect_own(request, user, body, files, with_text), self.valves.GOVERNANCE_OFF
+            await self._collect_own(request, user, body, files, with_text),
+            self.valves.GOVERNANCE_OFF,
+            await self._governance_url(request),
         )
         if use and not use.get("kb", True):
             records = []
         return _filter_own(own, use), records
+
+    async def _governance_url(self, request) -> str:
+        """The Bebbi Bot Governance Manager (kdkp-open-web-ui), where knowledge bases are declared."""
+        try:
+            base = await _public_base(request, self.valves.PUBLIC_URL)
+        except Exception:
+            base = ""
+        return base + GOVERNANCE_PATH if base else ""
 
     async def _collect_own(self, request, user: dict, body: dict, files: list, with_text: bool) -> dict | None:
         return await collect_own_sources(
@@ -1293,7 +1315,7 @@ class Pipe:
         return privacy
 
     @staticmethod
-    def _with_knowledge(privacy: dict | None, knowledge: list[dict]) -> dict | None:
+    def _with_knowledge(privacy: dict | None, knowledge: list[dict], manager_url: str = "") -> dict | None:
         """The privacy record with the knowledge bases' declarations: one with personal data means documents only."""
         if not privacy and not knowledge:
             return None
@@ -1304,7 +1326,9 @@ class Pipe:
             declared = [k["name"] for k in personal if k.get("declaration") == "declared"]
             key, names = ("knowledge", declared) if declared else ("knowledge_unknown", [k["name"] for k in personal])
             out["own_only"] = True
-            out["reason"] = out.get("reason") or PII_REASONS[key].format(names=", ".join(f"«{n}»" for n in names))
+            out["reason"] = out.get("reason") or PII_REASONS[key].format(
+                names=", ".join(f"«{n}»" for n in names), declare=declare_hint(manager_url)
+            )
         return out
 
     async def _decide(self, call, can_change: bool, held=None) -> tuple[str, str]:
@@ -1436,7 +1460,7 @@ class Pipe:
             use = st.get("use") if isinstance(st.get("use"), dict) else None
             own, knowledge = await self._own(__request__, __user__, body, chat_files, with_text=True, use=use)
             # the decision of the plan step, with the knowledge bases checked again (the service keeps own_only)
-            privacy = self._with_knowledge(_privacy_of(st), knowledge)
+            privacy = self._with_knowledge(_privacy_of(st), knowledge, await self._governance_url(__request__))
             job = await self._api(
                 "POST",
                 "/jobs",
@@ -1628,7 +1652,7 @@ class Pipe:
                             **({"privacy": privacy} if privacy else {}),
                         }
                     )
-            privacy = self._with_knowledge(privacy, knowledge)
+            privacy = self._with_knowledge(privacy, knowledge, await self._governance_url(__request__))
             await status("Erstelle Rechercheplan")
             res = await self._api(
                 "POST",

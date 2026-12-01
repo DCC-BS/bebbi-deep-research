@@ -62,12 +62,14 @@ bases attached to the chat and to the model:
 
 | Declaration | Deep Research |
 |---|---|
-| none | not usable: dropped, the plan says "Wissensspeicher «X» ist nicht deklariert und kann in Deep Research nicht verwendet werden." |
+| none | not usable: dropped, the plan says "Wissensspeicher «X» ist nicht deklariert und kann in Deep Research nicht verwendet werden. Wer den Wissensspeicher verwaltet, muss ihn zuerst im Bebbi Bot Governance Manager (<Open WebUI>/bebbi-bot/governance) deklarieren." |
 | personal data: yes | usable, the job runs documents only |
 | personal data: no | normal |
 | table missing (governance off) or unreadable | valve `GOVERNANCE_OFF`: `only` (default: usable, documents only), `allow` (normal), `refuse` (not usable) |
 
-The default `only` is the safe side: without governance nobody has said the knowledge base is free of personal data,
+Under `only` the plan's reason says the declaration cannot be checked and points to the Governance Manager (the base
+URL from the valve `PUBLIC_URL` or Open WebUI's `WEBUI_URL`, plus `/bebbi-bot/governance`). The default `only` is the
+safe side: without governance nobody has said the knowledge base is free of personal data,
 so nothing derived from it should leave the network. The rule is checked again at the plan and at the submit, so an
 edited state marker cannot switch it off.
 
