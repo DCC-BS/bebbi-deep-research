@@ -169,7 +169,7 @@ def test_undeclared_knowledge_is_dropped_with_a_note(monkeypatch):
     plan = sent(calls, "/plans")
     assert plan["own_sources"]["collections"] == [{"id": "kb2", "name": "Merkblätter"}]
     assert "Wissensspeicher «Akten» ist nicht deklariert" in " ".join(plan["own_sources"]["notes"])
-    assert "Wer den Wissensspeicher verwaltet, muss ihn zuerst im Bebbi Bot Governance Manager" in " ".join(
+    assert "Wissensspeicher müssen vor der Nutzung im Bebbi Bot Governance Manager" in " ".join(
         plan["own_sources"]["notes"]
     )
     assert "«Akten»" not in asked[0]["data"]["questions"][4]["question"]  # dropped before the card
@@ -324,14 +324,14 @@ def test_a_knowledge_base_without_a_readable_declaration_is_not_called_personal(
     assert privacy["own_only"] is True and "Für Wissensspeicher «xz» kann nicht geprüft werden" in privacy["reason"]
     assert "enthält Personendaten" not in privacy["reason"].split("ob er")[0]
     assert privacy["reason"].endswith(
-        "Wer den Wissensspeicher verwaltet, muss ihn zuerst im Bebbi Bot Governance Manager deklarieren."
+        "Wissensspeicher müssen vor der Nutzung im Bebbi Bot Governance Manager deklariert werden."
     )
     linked = mod.Pipe._with_knowledge(None, knowledge, "https://gov.example/manager")
-    assert "im Bebbi Bot Governance Manager (https://gov.example/manager) deklarieren." in linked["reason"]
+    assert "im Bebbi Bot Governance Manager (https://gov.example/manager) deklariert werden." in linked["reason"]
     plan = {"title": "T", "task_core": "K", "parts": [], "sub_questions": []}
     own = {"files": [], "collections": [{"name": "xz"}], "notes": [], "mode": "only"}
     shown = mod._render_plan(plan, "quick", own, linked)
-    assert "Governance Manager (https://gov.example/manager) deklarieren." in shown  # not cut off
+    assert "Governance Manager (https://gov.example/manager) deklariert werden." in shown  # not cut off
     pipe = mod.Pipe()
     pipe.valves.PUBLIC_URL = "https://bebbi.example/"
     assert asyncio.run(pipe._governance_url(None)) == "https://bebbi.example/bebbi-bot/governance"

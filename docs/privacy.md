@@ -62,7 +62,7 @@ bases attached to the chat and to the model:
 
 | Declaration | Deep Research |
 |---|---|
-| none | not usable: dropped, the plan says "Wissensspeicher «X» ist nicht deklariert und kann in Deep Research nicht verwendet werden. Wer den Wissensspeicher verwaltet, muss ihn zuerst im Bebbi Bot Governance Manager (<Open WebUI>/bebbi-bot/governance) deklarieren." |
+| none | not usable: dropped, the plan says "Wissensspeicher «X» ist nicht deklariert und kann in Deep Research nicht verwendet werden. Wissensspeicher müssen vor der Nutzung im Bebbi Bot Governance Manager (<Open WebUI>/bebbi-bot/governance) deklariert werden." |
 | personal data: yes | usable, the job runs documents only |
 | personal data: no | normal |
 | table missing (governance off) or unreadable | valve `GOVERNANCE_OFF`: `only` (default: usable, documents only), `allow` (normal), `refuse` (not usable) |

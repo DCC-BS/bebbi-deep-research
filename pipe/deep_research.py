@@ -216,7 +216,7 @@ GOVERNANCE_PATH = "/bebbi-bot/governance"  # the Governance Manager's page in Op
 def declare_hint(manager_url: str = "") -> str:
     """Who has to act when a knowledge base has no declaration (German, gender-neutral)."""
     where = f" ({manager_url.strip()})" if manager_url.strip() else ""
-    return f"Wer den Wissensspeicher verwaltet, muss ihn zuerst im Bebbi Bot Governance Manager{where} deklarieren."
+    return f"Wissensspeicher müssen vor der Nutzung im Bebbi Bot Governance Manager{where} deklariert werden."
 
 
 async def govern_knowledge(
