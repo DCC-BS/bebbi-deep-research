@@ -56,9 +56,15 @@ async def main(user_id: str, file_id: str, kb_id: str, chat_id: str = "") -> Non
         messages = (chat.chat.get("history") or {}).get("messages") or {}
         child = next((m for m in messages.values() if m.get("role") == "user" and m.get("parentId")), None)
         if child:
-            parent = await pipe._stored_parent(chat_id, {"user_message": {"parentId": child["parentId"]}})
-            regen = await pipe._stored_parent(chat_id, {"user_message_id": child["id"]})
-            print("stored parent:", (parent or {}).get("role"), "| via user_message_id:", (regen or {}).get("role"))
+            known, parent = await pipe._stored_parent(chat_id, {"user_message": {"parentId": child["parentId"]}})
+            known2, regen = await pipe._stored_parent(chat_id, {"user_message_id": child["id"]})
+            print(
+                "stored parent:",
+                (parent or {}).get("role"),
+                f"(known={known}) | via user_message_id:",
+                (regen or {}).get("role"),
+                f"(known={known2})",
+            )
     print("model knowledge:", await pipe._owui_model_knowledge("bebbi_deep_research.grossrat"))
 
 

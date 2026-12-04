@@ -530,6 +530,50 @@ async def _has_queued_message(chat_id, message_id) -> bool:
         return False
 
 
+BUSY = (
+    "*In diesem Chat läuft bereits eine Antwort (zum Beispiel eine offene Rückfrage oder ein Rechercheplan). "
+    "Beantworten Sie zuerst diese; es wurde nichts gestartet.*"
+)
+
+
+async def _other_reply_running(chat_id, message_id, max_age: float) -> bool:
+    """Is another assistant reply of this chat still open (`done: false`, started within `max_age` seconds)?
+
+    Open WebUI 0.13.4 held every message that arrived while a reply ran; 0.13.5 holds only a request with `queue: true`
+    (what the browser sends). A stale second tab or an API client without the flag starts a second turn next to the
+    open plan card instead, which could decide the plan twice. Replies of the same parent are siblings of this one
+    (several models answering together) and do not count; old open replies (a crashed turn) do not block the chat."""
+    if not chat_id or not message_id or str(chat_id).startswith(UNSAVED_CHAT_PREFIXES):
+        return False
+    try:
+        from open_webui.models.chats import Chats
+
+        messages = await Chats.get_messages_map_by_chat_id(chat_id) or {}
+    except Exception as e:  # no Open WebUI around, or the lookup failed: do not block the turn
+        logger.debug("open replies not checked (%s: %s)", type(e).__name__, e)
+        return False
+    parent = (messages.get(message_id) or {}).get("parentId")
+    now = time.time()
+
+    def age(m: dict) -> float:
+        """Seconds since the reply started; a millisecond timestamp (kept by the 0.13.5 migration when it differs from
+        the normalised one) is converted, anything unusable counts as very old."""
+        ts = m.get("timestamp")
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+            return float("inf")
+        return now - (ts / 1000 if ts > 10_000_000_000 else ts)
+
+    return any(
+        isinstance(m, dict)
+        and m.get("role") == "assistant"
+        and m.get("done") is False
+        and mid != message_id
+        and m.get("parentId") != parent
+        and 0 <= age(m) <= max_age
+        for mid, m in messages.items()
+    )
+
+
 async def _card(call, event: dict, timeout: float, held=None):
     """Run an event call (ask-user card, input dialog) and give it up when the user types a message instead.
 
@@ -1415,6 +1459,8 @@ class Pipe:
         if __task__:
             return self._task_reply(str(__task__), body)
         REQUEST_ID.set(request_id(__chat_id__, __message_id__))  # this turn's task only (Open WebUI runs one per call)
+        if await _other_reply_running(__chat_id__, __message_id__, 60 * max(1, self.valves.DECISION_MINUTES) + 600):
+            return BUSY
 
         async def status(text: str, done: bool = False):
             if __event_emitter__:

@@ -170,14 +170,19 @@ class Client:
             if event.get("type") == "replace":
                 sio.replaced.append((event.get("data") or {}).get("content", ""))
             if event.get("type") == "request:user_input":
-                question = event["data"]["questions"][0]
-                print("[card] " + question["question"], file=sys.stderr)
-                # the preset card of the model "Deep Research" (id "preset": the suggested preset is option 0) and the
-                # plan card (id "plan": `choice`, 0 = Freigeben)
-                index = 0 if question["id"] == "preset" else choice
-                if question["id"] == "plan":
-                    time.sleep(held_back.pop() if held_back else 0)
-                return {"status": "answered", "answers": {question["id"]: {"type": "option", "option_index": index}}}
+                questions = event["data"]["questions"]
+                for question in questions:
+                    print("[card] " + question["question"][:120], file=sys.stderr)
+                # The sources card of the model "Deep Research" has one question per source, files, knowledge bases,
+                # style and depth (the recommendation is option 0 of each); the plan card (id "plan") gets `choice`
+                # (0 = Freigeben). Every question of a card is answered.
+                answers = {}
+                for question in questions:
+                    index = choice if question["id"] == "plan" else 0
+                    if question["id"] == "plan":
+                        time.sleep(held_back.pop() if held_back else 0)
+                    answers[question["id"]] = {"type": "option", "option_index": index}
+                return {"status": "answered", "answers": answers}
             return None
 
         sio.connect(str(self.http.base_url), socketio_path="/ws/socket.io", transports=["websocket"])

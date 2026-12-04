@@ -1606,3 +1606,73 @@ def test_attached_documents_switched_off_are_mode_off():
     resolve = next(c for c in calls if c[1] == "/options/resolve")[2]
     assert resolve["own"] == "off" and resolve["own_attached"] is False
     assert "own_sources" not in next(c for c in calls if c[1] == "/plans")[2]
+
+
+def _fake_chats(monkeypatch, messages: dict):
+    import sys
+    import types
+
+    class Chats:
+        @staticmethod
+        async def get_messages_map_by_chat_id(chat_id):
+            return messages
+
+    module = types.ModuleType("open_webui.models.chats")
+    module.Chats = Chats
+    monkeypatch.setitem(sys.modules, "open_webui", types.ModuleType("open_webui"))
+    monkeypatch.setitem(sys.modules, "open_webui.models", types.ModuleType("open_webui.models"))
+    monkeypatch.setitem(sys.modules, "open_webui.models.chats", module)
+
+
+def test_another_open_reply_blocks_a_second_turn(monkeypatch):
+    import time as _time
+
+    mod = load_pipe()
+    now = _time.time()
+    mine = {"role": "assistant", "done": False, "parentId": "u2", "timestamp": now}
+    open_card = {"role": "assistant", "done": False, "parentId": "u1", "timestamp": now - 30}
+
+    def running(msgs):
+        _fake_chats(monkeypatch, msgs)
+        return asyncio.run(mod._other_reply_running("c1", "m2", 3600))
+
+    assert running({"m2": mine}) is False  # this turn's own reply is open too
+    assert running({"m2": mine, "m1": open_card}) is True  # a plan card is open in an earlier reply
+    assert running({"m2": mine, "m1": {**open_card, "done": True}}) is False
+    assert running({"m2": mine, "m1": {**open_card, "timestamp": now - 7200}}) is False  # a crashed turn does not block
+    assert running({"m2": mine, "m1": {**open_card, "timestamp": int((now - 30) * 1000)}}) is True  # milliseconds
+    assert running({"m2": mine, "m1": {**open_card, "timestamp": int((now - 7200) * 1000)}}) is False  # old, in ms
+    assert running({"m2": mine, "m1": {**open_card, "timestamp": now + 3600}}) is False  # in the future
+    assert running({"m2": mine, "m1": {**open_card, "timestamp": str(int(now))}}) is False  # not a number
+    assert running({"m2": mine, "m1": {**open_card, "timestamp": None}}) is False
+    assert running({"m2": mine, "m3": {**open_card, "parentId": "u2"}}) is False  # sibling reply of the same message
+    assert running({"m2": mine, "m1": {**open_card, "role": "user"}}) is False
+    assert asyncio.run(mod._other_reply_running("temporary:x", "m2", 3600)) is False
+    assert asyncio.run(mod._other_reply_running(None, "m2", 3600)) is False
+
+
+def test_a_second_turn_next_to_an_open_reply_answers_briefly_and_starts_nothing(monkeypatch):
+    mod = load_pipe()
+    pipe, calls, asked, events, call, emit = _card_pipe(mod, [])
+
+    async def other_running(chat_id, message_id, max_age):
+        return (chat_id, message_id) == ("c1", "m2")
+
+    monkeypatch.setattr(mod, "_other_reply_running", other_running)
+    body = {"model": "x.grossrat", "messages": [{"role": "user", "content": "Frage"}]}
+    out = asyncio.run(pipe.pipe(body, {"id": "u"}, emit, "c1", "m2", __event_call__=call))
+    assert out == mod.BUSY and "läuft bereits" in out
+    assert not calls and not asked  # no service call, no card
+    assert mod._state([{"role": "assistant", "content": out}, {"role": "user"}]) == {}
+
+
+def test_the_guard_does_not_apply_to_background_tasks_or_when_nothing_else_runs(monkeypatch):
+    mod = load_pipe()
+    pipe, calls, asked, events, call, emit = _card_pipe(mod, [])
+
+    async def other_running(*a):
+        raise AssertionError("tasks are answered before the guard")
+
+    monkeypatch.setattr(mod, "_other_reply_running", other_running)
+    body = {"model": "x.grossrat", "messages": [{"role": "user", "content": "x"}]}
+    assert asyncio.run(pipe.pipe(body, {"id": "u"}, emit, "c1", "m2", __task__="title_generation")) is not None

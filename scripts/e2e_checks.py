@@ -7,16 +7,29 @@ scripts/e2e_checks.py admin-key FILE.txt
     date (GET /api/v1/files/{id}, created_at), and a normal user is still refused on another user's knowledge base.
     Needs the permission workspace.knowledge for the test user.
 scripts/e2e_checks.py queued-message
-    Open WebUI 0.13.4 holds a message the user types while a reply is still running and answers it after the reply. The
-    pipe's reply is open for as long as its plan card is (a card has no free text), so the pipe polls for a held message
-    and ends its turn at once, keeping the plan in its state marker. Two chats, each with two messages typed while the
-    plan card is open (they arrive as one text, joined by a blank line): change requests ("Teil 3 weglassen",
-    "Nur Basel-Stadt") must edit the plan and queue the job; a status question followed by "abbrechen" must discard it.
+    Open WebUI holds a message the user types while a reply is still running (0.13.5: only a request with
+    `queue: true`, which the browser sends) and answers it after the reply. The pipe's reply is open for as long as its
+    plan card is (a card has no free text), so the pipe polls for a held message and ends its turn at once, keeping the
+    plan in its state marker. Two chats, each with two messages typed while the plan card is open (they arrive as one
+    text, joined by a blank line): change requests ("Teil 3 weglassen", "Nur Basel-Stadt") must edit the plan and queue
+    the job; a status question followed by "abbrechen" must discard it.
+scripts/e2e_checks.py second-turn
+    A turn posted without `queue: true` while the plan card is open (stale second tab, API client; 0.13.4 held it,
+    0.13.5 does not) must not start a second research: the pipe answers "läuft bereits eine Antwort", the first
+    reply goes on and exactly one job is queued.
 scripts/e2e_checks.py night CHAT_ID [--pipe]
     After a night run was delivered into CHAT_ID (from `e2e_owui.py say --approve`): the stored message has the
     report, unique sources in order, no marker and an empty `output`; the Word action
     attaches one file the owner can download, a second click attaches nothing. With --pipe (daytime path: the service
     delivers nothing, the user asks again) the last answer is checked and the Word file must be attached already.
+scripts/e2e_checks.py chat-saves CHAT_ID [--stale]
+    Open WebUI 0.13.5 keeps messages in `chat_message` rows and merges a saved history into them (`update_chat_by_id`:
+    only changed messages are written). On a chat whose queued message was delivered (`night`): a `{models, files}`
+    save, an empty history patch, a full history of an up-to-date copy (what `saveChatHandler` sends) and a patch
+    with one changed user message leave the delivered message (text, sources,
+    `output`, files) as it is, the save's response carries the history, and the chat is readable with a normal
+    `GET /api/v1/chats/{id}` (`chat.history`). With --stale (destroys the delivered text) a full-history save from a
+    page that missed the delivery is checked too: the incoming copy replaces it (unchanged since 0.12.4).
 scripts/e2e_checks.py hidden-context
     Open WebUI 0.13.1 appends hidden tool results (here: the knowledge base attached to the model) after the user's
     message, so the pipe sees a tool message last, and stores a queued message with hidden tool results only. Four
@@ -119,8 +132,13 @@ def hidden_context() -> None:
         sio.disconnect()
 
 
-def _post_turn(cl: "e.Client", chat_id: str, text: str, model: str, session_id: str) -> httpx.Response:
-    """A user turn sent like the browser does while a reply is running: parent is the open assistant message."""
+def _post_turn(
+    cl: "e.Client", chat_id: str, text: str, model: str, session_id: str, queue: bool = True
+) -> httpx.Response:
+    """A user turn sent like the browser does while a reply is running: parent is the open assistant message.
+
+    Since Open WebUI 0.13.5 the backend queues a message only when the request says `queue: true` (the browser sets it
+    for a message it shows as pending, `Chat.svelte`); 0.13.4 queued every message that arrived while a reply ran."""
     hist = cl.get_chat(chat_id)["chat"]["history"]
     parent = hist.get("currentId")
     uid, aid = str(uuid.uuid4()), str(uuid.uuid4())
@@ -143,6 +161,7 @@ def _post_turn(cl: "e.Client", chat_id: str, text: str, model: str, session_id: 
         "message_ids": [{"model_id": model, "message_id": aid, "modelIdx": 0}],
         "session_id": session_id,
         "parent_id": parent,
+        **({"queue": True} if queue else {}),
         "user_message": user,
         "background_tasks": {"follow_up_generation": False},
         "features": {},
@@ -251,12 +270,81 @@ def queued_message() -> None:
     _queued_case(env, model, ["Wie ist der Stand?", "abbrechen"], "cancel word", as_discard)
 
 
+def second_turn() -> None:
+    """A turn posted without `queue: true` while the plan card is open (a stale second tab, an API client) must not
+    start a second research: the pipe answers that it is busy, the open card is decided once, one job results."""
+    env = e.load_env()
+    model = "bebbi_deep_research.auto"
+    cl = e.Client(env)
+    cid = cl.new_chat(model)
+    sio = cl.open_session(delay=40)
+    first: dict = {}
+
+    def run_first() -> None:
+        aid, text = cl.say(
+            cid,
+            "Welche Hitzeschutzmassnahmen hat die Stadt Basel beschlossen? Kurze, schnelle Recherche.",
+            model,
+            session_id=sio.session_id,
+        )
+        first.update(aid=aid, text=text)
+
+    def messages() -> dict:
+        return cl.get_chat(cid)["chat"]["history"]["messages"]
+
+    th = threading.Thread(target=run_first)
+    th.start()
+    try:
+        _wait(lambda: any("Rechercheplan" in c for c in sio.replaced), 240)  # the plan card is open
+        time.sleep(3)
+        r = _post_turn(cl, cid, "Und was kostet das?", model, sio.session_id, queue=False)
+        body = r.json() if r.status_code == 200 else {}
+        check(
+            f"a post without queue is not held ({r.status_code} {body})",
+            r.status_code == 200 and not body.get("queued"),
+        )
+        busy = lambda: [  # noqa: E731
+            m
+            for m in messages().values()
+            if m["role"] == "assistant" and "läuft bereits eine Antwort" in (m.get("content") or "")
+        ]
+        check("the second turn is answered with the busy note", _wait(lambda: bool(busy()), 120))
+        th.join(300)
+        check("the first reply goes on (the plan is decided once)", "research-agent:" in first.get("text", ""))
+        jobs = [
+            m
+            for m in messages().values()
+            if m["role"] == "assistant"
+            and (e_state := _marker_state(m.get("content") or ""))
+            and e_state.get("state") == "job"
+        ]
+        check(f"exactly one job was queued ({len(jobs)})", len(jobs) == 1)
+    finally:
+        sio.disconnect()
+
+
+def _marker_state(content: str) -> dict | None:
+    import base64
+    import json as _json
+
+    found = re.search(r"research-agent:([A-Za-z0-9_=-]+)", content)
+    if not found:
+        return None
+    try:
+        return _json.loads(base64.urlsafe_b64decode(found.group(1).encode()).decode())
+    except ValueError:
+        return None
+
+
 def night(chat_id: str, pipe: bool = False) -> None:
     env = e.load_env()
     cl = e.Client(env)
     chat = cl.get_chat(chat_id)
-    # delivered report: the first assistant message; pipe path (no delivery): the answer of the later turn
-    m = [x for x in cl.path(chat) if x["role"] == "assistant"][-1 if pipe else 0]
+    # delivered report: the assistant message that carries the sources
+    assistants = [x for x in cl.path(chat) if x["role"] == "assistant"]
+    # a later status question ("Ist der Bericht schon fertig?") is a reply of its own; the report is in the reply with
+    # sources (pipe path: the answer that carries them)
+    m = next((x for x in reversed(assistants) if x.get("sources")), assistants[-1])
     check("message is done", m.get("done") is True)
     check("report text delivered (starts with the report heading)", m.get("content", "").lstrip().startswith("# "))
     check("state marker is gone from the delivered text", "research-agent:" not in m.get("content", ""))
@@ -337,14 +425,77 @@ def night(chat_id: str, pipe: bool = False) -> None:
         sio.disconnect()
 
 
+def _snapshot(m: dict) -> dict:
+    return {k: m.get(k) for k in ("content", "sources", "output", "files", "done", "parentId")}
+
+
+def chat_saves(chat_id: str, stale: bool = False) -> None:
+    env = e.load_env()
+    cl = e.Client(env)
+    chat = cl.get_chat(chat_id)
+    hist = chat["chat"]["history"]
+    check("GET chat carries history.messages and currentId", bool(hist.get("messages")) and bool(hist.get("currentId")))
+    path = cl.path(chat)
+    assistants = [x for x in path if x["role"] == "assistant"]
+    m = next((x for x in reversed(assistants) if x.get("sources")), assistants[-1])  # the delivered report
+    user = next(x for x in reversed(path) if x["role"] == "user")
+    before = _snapshot(m)
+    check("the message has text and sources", bool(before["content"]) and bool(before["sources"]))
+
+    def post(body: dict) -> httpx.Response:
+        return cl.http.post(f"/api/v1/chats/{chat_id}", json={"chat": body})
+
+    def same(label: str) -> None:
+        now = _snapshot(cl.get_chat(chat_id)["chat"]["history"]["messages"][m["id"]])
+        check(f"{label}: the delivered message is unchanged", now == before)
+
+    r = post({"models": chat["chat"].get("models") or ["bebbi_deep_research.auto"], "files": []})
+    check(f"{{models, files}} save ok ({r.status_code})", r.status_code == 200)
+    check(
+        "the save's response carries the history (clients replace their chat with it)",
+        r.status_code == 200 and m["id"] in (r.json()["chat"].get("history") or {}).get("messages", {}),
+    )
+    same("{models, files} save")
+    r = post({"history": {"messages": {}, "currentId": hist["currentId"]}})
+    check(f"empty history patch ok ({r.status_code})", r.status_code == 200)
+    same("empty history patch")
+    changed = {**user, "content": user["content"], "meta": {**(user.get("meta") or {}), "e2e": "changed"}}
+    r = post({"history": {"messages": {user["id"]: changed}, "currentId": hist["currentId"]}})
+    check(f"patch with one changed user message ok ({r.status_code})", r.status_code == 200)
+    now = cl.get_chat(chat_id)["chat"]["history"]
+    check("the changed message was stored", (now["messages"][user["id"]].get("meta") or {}).get("e2e") == "changed")
+    check("currentId is unchanged", now["currentId"] == hist["currentId"])
+    same("one-message patch")
+    now = cl.get_chat(chat_id)["chat"]["history"]
+    r = post({"history": now})  # what the UI sends: the full history of an up-to-date copy
+    check(f"full-history save of an up-to-date copy ok ({r.status_code})", r.status_code == 200)
+    after = cl.get_chat(chat_id)["chat"]["history"]
+    check("a full-history save of an up-to-date copy changes no message", after["messages"] == now["messages"])
+    check("... nor currentId", after["currentId"] == now["currentId"])
+    same("full-history save of an up-to-date copy")
+    if stale:
+        queued = {**m, "content": "*Auftrag eingereiht (stale copy)*", "sources": [], "output": []}
+        full = {**now, "messages": {**now["messages"], m["id"]: queued}}
+        r = post({"history": full})
+        got = cl.get_chat(chat_id)["chat"]["history"]["messages"][m["id"]]
+        check(
+            f"stale full-history save replaces the delivered message ({r.status_code})",
+            r.status_code == 200 and got["content"] == queued["content"],
+        )
+
+
 def main() -> int:
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "admin-key" and len(sys.argv) > 2:
         admin_key(sys.argv[2])
     elif cmd == "queued-message":
         queued_message()
+    elif cmd == "second-turn":
+        second_turn()
     elif cmd == "night" and len(sys.argv) > 2:
         night(sys.argv[2], pipe="--pipe" in sys.argv)
+    elif cmd == "chat-saves" and len(sys.argv) > 2:
+        chat_saves(sys.argv[2], stale="--stale" in sys.argv)
     elif cmd == "hidden-context":
         hidden_context()
     else:
