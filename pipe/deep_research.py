@@ -554,13 +554,22 @@ async def _other_reply_running(chat_id, message_id, max_age: float) -> bool:
         return False
     parent = (messages.get(message_id) or {}).get("parentId")
     now = time.time()
+
+    def age(m: dict) -> float:
+        """Seconds since the reply started; a millisecond timestamp (kept by the 0.13.5 migration when it differs from
+        the normalised one) is converted, anything unusable counts as very old."""
+        ts = m.get("timestamp")
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+            return float("inf")
+        return now - (ts / 1000 if ts > 10_000_000_000 else ts)
+
     return any(
         isinstance(m, dict)
         and m.get("role") == "assistant"
         and m.get("done") is False
         and mid != message_id
         and m.get("parentId") != parent
-        and now - (m.get("timestamp") or 0) <= max_age
+        and 0 <= age(m) <= max_age
         for mid, m in messages.items()
     )
 

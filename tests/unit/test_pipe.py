@@ -1640,6 +1640,11 @@ def test_another_open_reply_blocks_a_second_turn(monkeypatch):
     assert running({"m2": mine, "m1": open_card}) is True  # a plan card is open in an earlier reply
     assert running({"m2": mine, "m1": {**open_card, "done": True}}) is False
     assert running({"m2": mine, "m1": {**open_card, "timestamp": now - 7200}}) is False  # a crashed turn does not block
+    assert running({"m2": mine, "m1": {**open_card, "timestamp": int((now - 30) * 1000)}}) is True  # milliseconds
+    assert running({"m2": mine, "m1": {**open_card, "timestamp": int((now - 7200) * 1000)}}) is False  # old, in ms
+    assert running({"m2": mine, "m1": {**open_card, "timestamp": now + 3600}}) is False  # in the future
+    assert running({"m2": mine, "m1": {**open_card, "timestamp": str(int(now))}}) is False  # not a number
+    assert running({"m2": mine, "m1": {**open_card, "timestamp": None}}) is False
     assert running({"m2": mine, "m3": {**open_card, "parentId": "u2"}}) is False  # sibling reply of the same message
     assert running({"m2": mine, "m1": {**open_card, "role": "user"}}) is False
     assert asyncio.run(mod._other_reply_running("temporary:x", "m2", 3600)) is False
