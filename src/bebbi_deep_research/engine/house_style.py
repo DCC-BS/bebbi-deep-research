@@ -73,7 +73,7 @@ Wichtige Sprachregel: Diese Richtlinien gelten primär für deutschsprachige Tex
 REPORT_ADAPTATION = """
 ANWENDUNG AUF RECHERCHEBERICHTE
 - Der Bericht ist ein neutraler Sachtext: Regel 1 gilt nur für Ton und Haltung (respektvoll, ohne Amtsdeutsch, keine Floskeln). Keine Anrede mit «Sie» und kein «wir», ausser die Fragestellung verlangt es.
-- Quellenangaben wie [S12], Tabellen, Überschriften und Kennungen (SG-/SR-Nummern, Geschäftsnummern, Gesetzesartikel, Aktenzeichen) bleiben unverändert und folgen den Regeln dieser Anleitung nicht.
+- Quellenangaben wie [S12] oder [E12], Tabellen, Überschriften und Kennungen (SG-/SR-Nummern, Geschäftsnummern, Gesetzesartikel, Aktenzeichen) bleiben unverändert und folgen den Regeln dieser Anleitung nicht.
 - Wörtliche Zitate aus Quellen bleiben wörtlich. Die Schreibweise von Zahlen, Beträgen, Daten und Zeiten gleichst du an diese Regeln an, der Wert bleibt exakt gleich.
 - Regel 7 gilt für den Bericht so: Nur, was die Quellen belegen. Fehlt ein Beleg, schreibst du «nicht belegt».
 """.strip()
