@@ -302,7 +302,7 @@ def test_mcp_retries_and_error_results_are_logged_and_counted(mcp, logs):
         return standard(req)
 
     before = metrics.value("research_mcp_errors_total", host="mcp", kind="retry")
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="overload"):
         mcp(handler).call("a", {"q": 1})
     assert metrics.value("research_mcp_errors_total", host="mcp", kind="retry") == before + 1
     assert [(level, event) for level, event, _ in logs.lines] == [
@@ -371,20 +371,6 @@ def test_mcp_initialized_notification_error_is_not_swallowed(mcp):
 
     with pytest.raises(httpx2.HTTPStatusError):
         mcp(handler)
-
-
-def test_mcp_error_result_is_retried_once_then_raised(mcp):
-    n = []
-
-    def handler(req):
-        if rpc(req).get("method") == "tools/call":
-            n.append(1)
-            return jsonrpc(req, {"isError": True, "content": [{"type": "text", "text": "overload"}]})
-        return standard(req)
-
-    with pytest.raises(RuntimeError, match="overload"):
-        mcp(handler).call("a", {"q": 1})
-    assert len(n) == 2
 
 
 async def test_focus_embeds_only_the_head_of_a_huge_page():

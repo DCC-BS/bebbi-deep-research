@@ -16,8 +16,9 @@ requirements: httpx
 #   2. answers / task -> research plan for approval            state=plan
 #   3. the user decides in Open WebUI's ask-user card, in the same turn: Freigeben -> job queued for the night window
 #      (state=job), Ändern -> input dialog, plan edited and shown again (max 3 rounds), Verwerfen -> no job. No answer
-#      (card closed or timed out, browser gone) counts as no; the plan is not kept, a new message starts over.
-#   4. the service writes the report into this message when the job is done; a later message in the chat returns it too.
+#      (card closed or timed out, browser gone): the plan is kept, the next message approves, cancels or changes it.
+#   4. the service writes the report into this message when the job is done; a later message in the chat returns it
+#      if that delivery failed, else a pointer to it (with the Word file).
 
 import asyncio
 import base64
@@ -40,12 +41,15 @@ MARK = re.compile(r"^\[//\]: # \(research-agent:([A-Za-z0-9_=-]+)\)[ \t]*$", re.
 ATTACHED = re.compile(
     r"\A\s*<attached_files>.*?</attached_files>\s*", re.S
 )  # Open WebUI prepends this to messages with files
-# The plan is approved, changed or discarded in Open WebUI's ask-user card only (buttons, see Pipe._decide). No answer
-# (card closed or timed out, browser gone, no browser session) counts as "no": nothing runs, a new message starts over.
+# The plan is approved, changed or discarded in Open WebUI's ask-user card (buttons, see Pipe._decide). No answer
+# (card closed or timed out, browser gone) starts nothing; the plan is kept for the next message. Without a browser
+# session there is no card: no job, no plan kept.
 APPROVE, CHANGE, DISCARD = "Freigeben", "Ändern", "Verwerfen"
 AUTO = "auto"  # id of the one model that lets the user choose the preset per task
 CANCEL_WORDS = {"abbrechen", "recherche abbrechen", "stopp"}  # a whole line or paragraph of the message cancels a job
 APPROVE_WORDS = {"freigeben", "ok", "ja", "starten", "los"}  # typed instead of the card: the plan is approved
+OPEN_REPLY_MAX_AGE = 2400  # an open reply older than this is stale (one reply can show several cards in a row)
+CARD_MAX_SECONDS = 240  # Open WebUI (socket/main.py) ends a request:user_input after 240 s, whatever timeout_ms says
 HELD_POLL_SECONDS = 2.0  # how often an open card checks whether the user has typed a message meanwhile
 HELD = object()  # a card ended because the user typed a message (Open WebUI 0.13.4 holds it until this reply is done)
 CANCELLED = "Die Recherche wurde abgebrochen. Es wird kein Bericht erstellt."
@@ -530,6 +534,7 @@ async def _has_queued_message(chat_id, message_id) -> bool:
         return False
 
 
+DELIVERED = "Der Bericht steht weiter oben in diesem Chat. Eine neue Nachricht beginnt eine neue Recherche."
 BUSY = (
     "*In diesem Chat läuft bereits eine Antwort (zum Beispiel eine offene Rückfrage oder ein Rechercheplan). "
     "Beantworten Sie zuerst diese; es wurde nichts gestartet.*"
@@ -829,6 +834,7 @@ DECISION_STATUS = {  # the user's answer on the plan, as a line of the status tr
     "approve": "Plan freigegeben",
     "discard": "Plan verworfen",
     "open": "Keine Antwort auf den Plan",
+    "none": "Keine Antwort auf den Plan",
     "held": "Nachricht statt Antwort auf den Plan",
 }
 
@@ -858,7 +864,7 @@ class Pipe:
         DEFAULT_DEPTH: str = Field(default="standard", description="quick | standard | deep")
         POLL_SECONDS: int = Field(default=10)
         DECISION_MINUTES: int = Field(
-            default=30, description="how long the approve/change/discard card waits for the user"
+            default=4, description="how long a card waits for the user (Open WebUI allows 4 minutes at most)"
         )
         PRESETS: str = Field(
             default=(
@@ -1023,6 +1029,9 @@ class Pipe:
             self.valves.OWN_MAX_FILE_CHARS,
         )
 
+    def _card_seconds(self) -> int:
+        return min(60 * max(1, self.valves.DECISION_MINUTES), CARD_MAX_SECONDS)
+
     async def _choose_preset(self, call, suggested: str | None, held=None):
         """Let the user confirm the suggested preset or pick another in Open WebUI's ask-user card.
 
@@ -1046,7 +1055,7 @@ class Pipe:
             }
             for n in names
         ]
-        seconds = 60 * max(1, self.valves.DECISION_MINUTES)
+        seconds = self._card_seconds()
         question = {
             "id": "preset",
             "header": "Recherche",
@@ -1161,7 +1170,7 @@ class Pipe:
                 depth,
             )
         )
-        seconds = 60 * max(1, self.valves.DECISION_MINUTES)
+        seconds = self._card_seconds()
         questions = [q for q, _ in asked]
         for _ in range(3):
             try:
@@ -1266,7 +1275,7 @@ class Pipe:
 
     async def _ask_web(self, call, text: str, held=None):
         """Findings (or a failed check) on the card: continue with web search? True, False, None (no answer), HELD."""
-        seconds = 60 * max(1, self.valves.DECISION_MINUTES)
+        seconds = self._card_seconds()
         question, values = _choice(
             "pii_web",
             "Personendaten",
@@ -1379,12 +1388,12 @@ class Pipe:
         """Ask the user what happens with the plan.
 
         Open WebUI's ask-user card (`request:user_input`, buttons only, no free text), for "Ändern" followed by an
-        input dialog for the change. Returns ("approve" | "change" | "discard", change text), or ("open", "") when
-        there is no answer (card cancelled or timed out, browser gone, no browser at all).
+        input dialog for the change. Returns ("approve" | "change" | "discard", change text), ("open", "") when
+        there is no answer (card cancelled or timed out, browser gone), or ("none", "") without a browser at all.
         """
         if call is None:
-            return "open", ""
-        seconds = 60 * max(1, self.valves.DECISION_MINUTES)
+            return "none", ""
+        seconds = self._card_seconds()
         options = [(APPROVE, "Die Recherche wird im Nachtfenster ausgeführt; der Bericht erscheint in diesem Chat.")]
         if can_change:
             options.append(
@@ -1459,7 +1468,7 @@ class Pipe:
         if __task__:
             return self._task_reply(str(__task__), body)
         REQUEST_ID.set(request_id(__chat_id__, __message_id__))  # this turn's task only (Open WebUI runs one per call)
-        if await _other_reply_running(__chat_id__, __message_id__, 60 * max(1, self.valves.DECISION_MINUTES) + 600):
+        if await _other_reply_running(__chat_id__, __message_id__, OPEN_REPLY_MAX_AGE):
             return BUSY
 
         async def status(text: str, done: bool = False):
@@ -1556,23 +1565,30 @@ class Pipe:
                 await status(
                     DECISION_STATUS.get(choice, "") or f"Änderungswunsch: {_plain(instruction, 120)}", done=True
                 )
-                if choice == "held":
-                    # The user typed instead of clicking: Open WebUI answers that message after this reply, with this
-                    # reply as its parent. The marker keeps the plan, so the message is read as a change request.
+                if choice in ("held", "open"):
+                    # The user typed instead of clicking (Open WebUI answers that message after this reply, with this
+                    # reply as its parent), or the card got no answer. The marker keeps the plan, so the next message
+                    # approves, cancels or changes it.
                     return (
-                        shown + "\n\n*Ihre Nachricht wird als Änderungswunsch zum Plan behandelt. Mit **freigeben** "
-                        "starten Sie die Recherche, mit **abbrechen** verwerfen Sie den Plan.*"
+                        shown
+                        + (
+                            "\n\n*Ihre Nachricht wird als Änderungswunsch zum Plan behandelt."
+                            if choice == "held"
+                            else "\n\n*Keine Freigabe erhalten, es wurde noch keine Recherche gestartet. Eine "
+                            "Nachricht mit Ihrem Änderungswunsch passt den Plan an."
+                        )
+                        + " Mit **freigeben** starten Sie die Recherche, mit **abbrechen** verwerfen Sie den Plan.*"
                         + _marker({**st, "state": "plan"})
+                    )
+                if choice == "none":  # no browser session, no card: no answer counts as no
+                    return (
+                        shown + "\n\n*Keine Freigabe erhalten, es wurde keine Recherche gestartet. "
+                        "Stellen Sie die Frage erneut, um neu zu beginnen.*"
                     )
                 if choice == "approve":
                     return await submit(st, shown)
                 if choice == "discard":
                     return shown + "\n\n*Plan verworfen, es wurde keine Recherche gestartet.*"
-                if choice == "open":  # no answer counts as no
-                    return (
-                        shown + "\n\n*Keine Freigabe erhalten, es wurde keine Recherche gestartet. "
-                        "Stellen Sie die Frage erneut, um neu zu beginnen.*"
-                    )
                 plan, own_info = await change(st, instruction)
 
         try:
@@ -1603,10 +1619,10 @@ class Pipe:
                 if job["status"] == "done":
                     return await self._publish(job, __event_emitter__, __user__, __request__)
                 if job["status"] == "error":
-                    return f"Die Recherche ist fehlgeschlagen: {job.get('error')}"
+                    return f"Die Recherche ist fehlgeschlagen: {_plain(job.get('error'), 500)}"
                 if job["status"] == "cancelled":
                     return CANCELLED
-                last = job["events"][-1]["text"] if job["events"] else "wartet in der Warteschlange"
+                last = _plain(job["events"][-1]["text"], 300) if job["events"] else "wartet in der Warteschlange"
                 return (
                     f"Die Recherche läuft noch ({job['status']}: {last}). Der Bericht erscheint in diesem Chat. "
                     "Schreiben Sie **abbrechen**, um sie abzubrechen." + _marker(st)
@@ -1758,7 +1774,8 @@ class Pipe:
     async def _publish(self, job: dict, emitter, user: dict, request) -> str:
         """The report of a finished job for this message: one `source` event per source (Open WebUI shows `[n]` as a
         citation badge of the n-th source and lists the sources under the message) and the Word file as a message file.
-        Returns the report text. Sources and file are best effort; the text is always returned."""
+        Returns the report text, or DELIVERED when the service wrote it into the job's message already. Sources and
+        file are best effort; the text is always returned."""
         text = job.get("ui_report") or job["report"]
         if emitter:
             # The service delivers the report into the same message through the image's delivery route. If it did,
@@ -1768,7 +1785,10 @@ class Pipe:
                     break
                 await asyncio.sleep(min(self.valves.POLL_SECONDS, 2))
                 job = await self._api("GET", _jpath(f"/jobs/{job['id']}", (user or {}).get("id") or "?"))
-            for event in [] if job.get("delivery") == "ok" else job.get("owui_events") or []:  # [n] is the n-th event
+            delivered = job.get("delivery") == "ok"
+            if delivered:  # the report is in the job's own message: point there, do not repeat it
+                text = DELIVERED
+            for event in [] if delivered else job.get("owui_events") or []:  # [n] is the n-th event
                 await emitter(event)
             if job.get("docx") and request is not None and (user or {}).get("id"):
                 try:

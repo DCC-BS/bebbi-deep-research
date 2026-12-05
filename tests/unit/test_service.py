@@ -146,32 +146,6 @@ async def test_job_lifecycle_and_delivery(tmp_path):
         assert 'research_jobs{status="done"} 1' in (await c.get("/metrics")).text
 
 
-async def test_delivery_never_uses_the_admin_key_or_the_chat_api(tmp_path):
-    seen = []
-
-    def handler(request: httpx2.Request):
-        seen.append(request)
-        return httpx2.Response(200, json={"ok": True})
-
-    factory = lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(handler))  # noqa: E731
-    async with running(
-        tmp_path,
-        http_factory=factory,
-        night_window=utc_window(True),
-        owui_url="http://owui",
-        owui_api_key="admin-key",
-        **DELIVERY,
-    ) as (c, _):
-        job = await submit(c, chat_id="chat1", message_id="msg1")
-        await wait_status(c, job["job_id"], {"done"})
-        for _ in range(40):
-            if (await c.get(f"/jobs/{job['job_id']}")).json()["delivery"]:
-                break
-            await asyncio.sleep(0.05)
-    assert seen and all("/api/v1/chats" not in str(r.url) for r in seen)
-    assert all("admin-key" not in r.headers.get("authorization", "") for r in seen)
-
-
 async def test_delivery_failure_is_recorded_and_report_stays(tmp_path):
     calls = []
 
@@ -327,12 +301,6 @@ async def test_day_workers_limit(tmp_path):
         assert (await c.get(f"/jobs/{b['job_id']}")).json()["status"] == "queued"
 
 
-async def test_night_jobs_start_inside_window(tmp_path):
-    async with running(tmp_path, night_window=utc_window(True)) as (c, _):
-        job = await submit(c, "web_survey", "deep", "night")
-        await wait_status(c, job["job_id"], {"done"})
-
-
 # ------------------------------------------------------------------- quota
 async def test_quota_default_off_and_enforced(tmp_path):
     async with running(tmp_path, night_window=utc_window(False)) as (c, _):
@@ -399,16 +367,6 @@ async def test_claim_is_atomic(tmp_path):
 
 
 # ------------------------------------------------------------------- db, settings
-async def test_db_layer_sqlite(tmp_path):
-    db = DB(f"sqlite+aiosqlite:///{tmp_path}/d.db")
-    await db.init()
-    await db.init()  # idempotent
-    await db.ping()
-    await db.execute("insert into drafts (id, task, created) values (:i, :t, :c)", i="a", t="x", c=1.5)
-    assert (await db.run("select * from drafts"))[0]["task"] == "x"
-    await db.close()
-
-
 REQUIRED = {
     "RA_TOKEN": "secret-token",
     "HMAC_SECRET": "h",

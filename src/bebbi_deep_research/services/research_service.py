@@ -29,7 +29,7 @@ from bebbi_deep_research.services.db import DB
 from bebbi_deep_research.services.docx_export import PRESET_LABELS, docx_filename, render_docx
 from bebbi_deep_research.services.own_sources import describe, prepare, to_engine
 from bebbi_deep_research.services.policy import in_window, new_id, runs_by_day
-from bebbi_deep_research.services.privacy import log_decision, pii_settings, precheck, record
+from bebbi_deep_research.services.privacy import is_own_only, log_decision, pii_settings, precheck, record
 from bebbi_deep_research.services.report import build_sources, owui_source_events, ui_markdown
 from bebbi_deep_research.utils.app_config import AppConfig
 from bebbi_deep_research.utils.errors import conflict, invalid_request, not_found, rate_limited, user_error
@@ -247,7 +247,7 @@ class ResearchService:
     async def edit_plan(self, draft_id: str, request: EditPlanRequest) -> dict[str, Any]:
         """Change a draft plan as the user asked and store the new plan."""
         draft = await self._draft(draft_id, request.user_id)
-        own_only = bool((json.loads(draft.get("privacy") or "null") or {}).get("own_only"))
+        own_only = is_own_only(draft.get("privacy"))
         plan = await self.agent_factory("plan-" + draft_id).edit_plan(
             json.loads(draft["plan"]),
             request.instruction,
@@ -413,7 +413,7 @@ class ResearchService:
         if job["status"] != "done" or not job["report"]:
             raise conflict(f"job is {job['status']}, no report yet")
         sources = build_sources(job["report"], json.loads(job["evidence"] or "null"))
-        own_only = bool((json.loads(job["privacy"] or "null") or {}).get("own_only"))
+        own_only = is_own_only(job["privacy"])
         data = render_docx(
             job["report"],
             sources,

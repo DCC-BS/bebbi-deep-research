@@ -23,8 +23,7 @@ were not adopted: same report quality, 280k and 780-860k tokens per report.
   by bare years (v6), and the grossrat preset writes shorter reports (v7).
 * **Statistik:** DE-ST1 67.8% with the data.bs fixes deployed (50.0 before). The statistics MCP server is switched off
   until its container can reach statistik.bs.ch.
-* **Known gaps:** "laufende Legislatur" (no tool returns the legislature periods; requested in
-  [grossrat-mcp-changes.md](grossrat-mcp-changes.md)), readability of survey reports.
+* **Known gaps:** readability of survey reports.
 
 ## Decisions carried into this repository
 

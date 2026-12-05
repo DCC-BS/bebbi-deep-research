@@ -1,4 +1,4 @@
-"""research-agent: lean deep research for Bebbi Bot (see docs/research-agent-design.md)."""
+"""research-agent: lean deep research for Bebbi Bot."""
 
 from .agent import ResearchAgent, Result
 from .config import load_config

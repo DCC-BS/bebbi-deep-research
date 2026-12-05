@@ -1,11 +1,13 @@
 """Pipeline engine: plan validation, verification, URL bookkeeping and one end-to-end run with fakes."""
 
 import asyncio
-from types import SimpleNamespace
+import json
 
 from bebbi_deep_research.engine import ResearchAgent, load_config
-from bebbi_deep_research.engine.ledger import Ledger, SubQ
+from bebbi_deep_research.engine.ledger import Ledger, SubQ, quote_in_page
+from bebbi_deep_research.engine.llm import Usage
 from bebbi_deep_research.engine.pipeline import PipelineEngine
+from bebbi_deep_research.engine.sources import Registry
 from bebbi_deep_research.engine.text import distinctive
 
 from .test_own_engine import ROOT, FakeTools, make_own
@@ -21,7 +23,7 @@ class ScriptedLLM:
 
     def __init__(self, json_out=None, text_out=None):
         self.json_out, self.text_out, self.steps = json_out or {}, text_out or {}, []
-        self.usage = SimpleNamespace(total=0, calls=0, prompt_tokens=0, completion_tokens=0, by_step={})
+        self.usage = Usage()
 
     async def embed(self, texts):
         return [[1.0] for _ in texts]
@@ -119,6 +121,25 @@ async def test_verify_keeps_a_citation_when_only_a_bare_year_is_missing():
     assert "[E2]" in out
 
 
+async def test_verify_checks_numbers_against_the_quote_not_the_model_finding():
+    agent = agent_for(ScriptedLLM())
+    led = Ledger()
+    led.add_card("Q1", "https://ex.ch/1", "Quelle", "Die Kosten sind gestiegen.", "Kosten 4,8 Mio. Franken", "web")
+    out = await PipelineEngine(agent.ctx)._verify("Die Kosten betrugen 4,8 Mio. Franken [E1].", led, {}, entail=False)
+    assert "[E1]" not in out
+
+
+def test_quote_in_page_rejects_a_fuzzy_match_with_changed_figures():
+    page = "Im Jahr 2023 betrugen die Ausgaben des Kantons 4,8 Mio. Franken, bei 1'250 Gesuchen insgesamt."
+    assert quote_in_page("Im Jahr 2023 betrugen die Ausgaben des Kantons 4,8 Mio. Franken", page)
+    assert quote_in_page("Im Jahr 2023  betrugen die Ausgaben des Kanton 4,8 Mio. Franken", page)  # small typo
+    spaced = page.replace("4,8", "4, 8").replace("1'250", "1 '250")  # spacing from text extraction
+    assert quote_in_page("Im Jahr 2023 betrugen die Ausgaben des Kanton 4,8 Mio. Franken, bei 1'250 Gesuchen", spaced)
+    for altered in ("4,8 Mio. -> 8,4 Mio.", "2023 -> 2021", "1'250 -> 1'520", "Mio. -> Mrd."):
+        old, new = altered.split(" -> ")
+        assert not quote_in_page(page.replace(old, new, 1), page), altered
+
+
 def test_distinctive_ignores_bare_years():
     assert not distinctive("2022") and not distinctive("1999")
     assert distinctive("1250") and distinctive("12.5") and distinctive("2022-05-01") and distinctive("23.5544")
@@ -155,6 +176,51 @@ async def test_web_stores_the_url_without_fragment_and_fetches_it_once():
         )
     )
     assert tools.fetched == ["https://example.ch/x"] and led.fetched == {"https://example.ch/x"}
+
+
+async def test_web_a_failing_read_does_not_fail_the_route():
+    tools = FakeTools()
+
+    async def search(q, lang="de", num=8):
+        return [{"title": "T", "url": f"https://example.ch/{i}", "snippet": "s", "date": ""} for i in range(2)]
+
+    async def fetch(url):
+        tools.fetched.append(url)
+        if url.endswith("/0"):
+            raise RuntimeError("boom")
+        return "Seite", PAGE
+
+    tools.search, tools.fetch = search, fetch
+    quote = "Die Gebühr für das Gesuch beträgt 250 Franken pro Antrag"
+    llm = ScriptedLLM(
+        text_out={"queries": "de | eine Frage", "focus": PAGE},
+        json_out={"extract": {"findings": [{"quote": quote, "finding": "250 Franken"}]}},
+    )
+    agent = agent_for(llm, tools)
+    led = Ledger()
+    n = await PipelineEngine(agent.ctx)._web(
+        SubQ("Q1", "P1", "Frage?"),
+        {"task_core": "k", "language": "de"},
+        agent.cfg.presets["web_survey"],
+        agent.cfg.budgets["quick"],
+        led,
+    )
+    assert n == 1 and [c.url for c in led.cards.values()] == ["https://example.ch/1"]
+
+
+async def test_mcp_extract_takes_the_source_the_quote_is_in():
+    reg = Registry()
+    reg.add("https://a.ch/1", "A", "mcp:x", '{"text":"Der Grosse Rat hat die Vorlage am Mittwoch beraten."}')
+    reg.add("https://a.ch/2", "B", "mcp:x", '{"text":"Die Gebühr beträgt neu 250 Franken pro Antrag."}')
+    quote = "Die Gebühr beträgt neu 250 Franken pro Antrag."
+    llm = ScriptedLLM(json_out={"extract": {"findings": [{"quote": quote, "finding": "f", "source": "S1"}]}})
+    agent = agent_for(llm)
+    led = Ledger()
+    text = json.dumps([s.text for s in reg.sources.values()], ensure_ascii=False)
+    await PipelineEngine(agent.ctx)._extract(
+        SubQ("Q1", "P1", "Frage?"), "", "x: tool", text, {"task_core": "k", "language": "de"}, led, "mcp:x", sources=reg
+    )
+    assert [c.url for c in led.cards.values()] == ["https://a.ch/2"]
 
 
 async def test_own_knowledge_hit_without_text_does_not_raise():

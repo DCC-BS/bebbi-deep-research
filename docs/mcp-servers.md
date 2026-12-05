@@ -52,9 +52,8 @@ Suggestions:
 - The first `search_documents` call took 11.5 s (cold start?); later calls take under 1 s.
 - Data: `26.5406` has `beginn_ges` 2026-10-14, after its last document (2026-09-17). The judge marks
   reports down for repeating such dates.
-- **Legislature periods.** Questions like "in der laufenden Legislatur" need the start and end dates of the
-  current legislature. No tool returns them; the model guessed "seit 2022" in 3 of 4 runs (DE-G3). Add them
-  to `get_corpus_stats` or offer `legislatur` as a filter of `find_geschaefte`.
+- **Legislature periods.** Resolved: `get_corpus_stats` lists the periods and the server accepts
+  `legislatur='current'`.
 - The `search`/`fetch` pair duplicates `search_documents`/`get_document` (ChatGPT convention). The presets do
   not allow it, which is fine.
 

@@ -15,15 +15,15 @@ from pydantic_ai import UnexpectedModelBehavior
 
 from . import own as O
 from . import prompts as P
-from .chat import INTENTS, ChatTurns
-from .config import Budget, Preset
+from .chat import ChatTurns
+from .config import INTENTS, Budget, Preset
 from .context import EngineContext, Result, today
 from .house_style import report_house_style
 from .ledger import Card, Ledger, SubQ, quote_in_page
 from .llm import ToolBudget, budgeted_tools
 from .pii import PiiBlocked
 from .sources import Registry, mcp_to_sources
-from .text import Evidence, checked_numbers, distinctive, fix_sr_labels, split_units, unsupported
+from .text import Evidence, cantonal_numbers, checked_numbers, distinctive, fix_sr_labels, split_units, unsupported
 from .tools import NoEvidenceError, domain, domain_match, focus
 
 logger = get_logger(__name__)
@@ -142,8 +142,21 @@ class PipelineEngine:
                 pick = [results[i] for i in idx]
         pick = [r for r in pick if r["url"] not in led.fetched]  # another sub-question may have taken it meanwhile
         led.fetched.update(r["url"] for r in pick)
-        counts = await asyncio.gather(*(self._read(sq, r["url"], r["title"], plan, led) for r in pick))
-        return sum(counts)
+        counts = await asyncio.gather(
+            *(self._read(sq, r["url"], r["title"], plan, led) for r in pick), return_exceptions=True
+        )
+        return self._sum(counts, sq, "web", led)
+
+    @staticmethod
+    def _sum(counts: list, sq: SubQ, route: str, led: Ledger) -> int:
+        """Sum the cards of parallel reads; a failed read is logged and counts zero."""
+        for c in counts:
+            if isinstance(c, asyncio.CancelledError):
+                raise c
+            if isinstance(c, BaseException):
+                logger.warning("read failed", route=route, subq=sq.id, error=_err(c))
+                led.log("error", subq=sq.id, route=route, error=str(c)[:300])
+        return sum(c for c in counts if isinstance(c, int))
 
     async def _read(self, sq: SubQ, url: str, title: str, plan: dict, led: Ledger) -> int:
         try:
@@ -198,8 +211,10 @@ class PipelineEngine:
             date = str(data.get("date") or "") if isinstance(data, dict) else ""
             if sources is not None:  # MCP: the item's own URL, title and date, never the endpoint
                 src = sources.get(str(f.get("source", "")).strip("[] "))
-                if src is None:
-                    src = next((s for s in sources.sources.values() if s.url and str(f["quote"])[:60] in s.text), None)
+                if src is None or not quote_in_page(str(f["quote"]), src.text):
+                    src = next(
+                        (s for s in sources.sources.values() if s.url and quote_in_page(str(f["quote"]), s.text)), src
+                    )
                 if src is not None:
                     card_url, card_title, date = src.url, src.title, src.date or date
             if led.add_card(sq.id, card_url, card_title, str(f["quote"])[:600], str(f["finding"]), kind, date=date):
@@ -272,9 +287,10 @@ class PipelineEngine:
         items = await O.evidence_items(self.ctx.own, self.llm, [sq.text, plan["task_core"]])
         led.log("own_sources", subq=sq.id, items=[i["title"] for i in items])
         counts = await asyncio.gather(
-            *(self._extract(sq, i["url"], i["title"], i["text"], plan, led, i["kind"]) for i in items)
+            *(self._extract(sq, i["url"], i["title"], i["text"], plan, led, i["kind"]) for i in items),
+            return_exceptions=True,
         )
-        return sum(counts)
+        return self._sum(counts, sq, "own", led)
 
     async def _research_subq(self, sq: SubQ, plan: dict, preset: Preset, budget: Budget, led: Ledger) -> int:
         async with self.sem:
@@ -413,13 +429,13 @@ class PipelineEngine:
     def _card_ev(self, card: Card) -> Evidence:
         ev = self._evs.get(card.id)
         if ev is None:
-            ev = self._evs[card.id] = Evidence(card.quote + " " + card.finding + " " + card.title + " " + card.date)
+            ev = self._evs[card.id] = Evidence(card.quote + " " + card.title + " " + card.date)
         return ev
 
     async def _verify(self, text: str, led: Ledger, stats: dict, entail: bool) -> str:
         """Check the citations of a written part against the numbers of the cited cards.
 
-        v2 behaviour plus a tolerant number check (decimal comma, thousands separators, dates, rounding).
+        A tolerant number check (decimal comma, thousands separators, dates, rounding).
         A failed check removes the citation, the sentence stays; only a cited sentence whose numbers occur in
         no card at all is dropped (reliable signal). A number found in another card re-points the citation.
         """
@@ -496,7 +512,7 @@ class PipelineEngine:
                 stats[f"removed_{verdict}"] = stats.get(f"removed_{verdict}", 0) + 1
             if u.lstrip().startswith("|"):  # table row: keep the row, mark the cell
                 cur[ui] = u.replace(tag, " (nicht belegt)" if self._de else " (no evidence)", 1)
-            else:  # v2: the citation goes, the sentence stays
+            else:  # the citation goes, the sentence stays
                 cur[ui] = u.replace(tag, "", 1)
         for u, new in zip(units, cur, strict=True):
             if new != u:
@@ -654,12 +670,8 @@ class PipelineEngine:
         report = self._resolve(sections, led, plan)
         cantonal = {}
         for c in led.cards.values():
-            for m in re.finditer(
-                r"\b(SG|SGS|LS|BSG)[ -](?:Nummer:\*\*\s*)?(\d{1,3}(?:\.\d+)+)", c.quote + " " + c.title
-            ):
-                cantonal.setdefault(m.group(2), m.group(1))
-            if m := re.search(r"gesetzessammlung\.bs\.ch/(?:data|app/de/texts_of_law)/(\d{1,3}(?:\.\d+)+)", c.url):
-                cantonal.setdefault(m.group(1), "SG")
+            for nr, prefix in cantonal_numbers(c.quote + " " + c.title, c.url).items():
+                cantonal.setdefault(nr, prefix)
         report = fix_sr_labels(report, cantonal)
         if plan["language"] == "de":
             report = report.replace("ß", "ss")
@@ -675,17 +687,11 @@ class PipelineEngine:
                 "runtime_s": round(time.time() - started, 1),
             }
         )
-        u = self.llm.usage
         await self.ctx.emit("status", "Bericht fertig")
         return Result(
             report=report,
             plan=plan,
             ledger=led.to_dict(),
-            usage={
-                "calls": u.calls,
-                "prompt_tokens": u.prompt_tokens,
-                "completion_tokens": u.completion_tokens,
-                "by_step": u.by_step,
-            },
+            usage=self.llm.usage.as_dict(),
             stats=stats,
         )
