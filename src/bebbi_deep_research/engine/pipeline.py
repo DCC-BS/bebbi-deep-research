@@ -142,8 +142,21 @@ class PipelineEngine:
                 pick = [results[i] for i in idx]
         pick = [r for r in pick if r["url"] not in led.fetched]  # another sub-question may have taken it meanwhile
         led.fetched.update(r["url"] for r in pick)
-        counts = await asyncio.gather(*(self._read(sq, r["url"], r["title"], plan, led) for r in pick))
-        return sum(counts)
+        counts = await asyncio.gather(
+            *(self._read(sq, r["url"], r["title"], plan, led) for r in pick), return_exceptions=True
+        )
+        return self._sum(counts, sq, "web", led)
+
+    @staticmethod
+    def _sum(counts: list, sq: SubQ, route: str, led: Ledger) -> int:
+        """Sum the cards of parallel reads; a failed read is logged and counts zero."""
+        for c in counts:
+            if isinstance(c, asyncio.CancelledError):
+                raise c
+            if isinstance(c, BaseException):
+                logger.warning("read failed", route=route, subq=sq.id, error=_err(c))
+                led.log("error", subq=sq.id, route=route, error=str(c)[:300])
+        return sum(c for c in counts if isinstance(c, int))
 
     async def _read(self, sq: SubQ, url: str, title: str, plan: dict, led: Ledger) -> int:
         try:
@@ -272,9 +285,10 @@ class PipelineEngine:
         items = await O.evidence_items(self.ctx.own, self.llm, [sq.text, plan["task_core"]])
         led.log("own_sources", subq=sq.id, items=[i["title"] for i in items])
         counts = await asyncio.gather(
-            *(self._extract(sq, i["url"], i["title"], i["text"], plan, led, i["kind"]) for i in items)
+            *(self._extract(sq, i["url"], i["title"], i["text"], plan, led, i["kind"]) for i in items),
+            return_exceptions=True,
         )
-        return sum(counts)
+        return self._sum(counts, sq, "own", led)
 
     async def _research_subq(self, sq: SubQ, plan: dict, preset: Preset, budget: Budget, led: Ledger) -> int:
         async with self.sem:
