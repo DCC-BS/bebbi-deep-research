@@ -39,6 +39,10 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+_NUM = re.compile(r"\d+(?:[.,']\d+)*")
+_SCALE = re.compile(r"\b(?:mio|mrd|millionen?|milliarden?|tausend|tsd)\b")
+
+
 def quote_in_page(quote: str, page: str, threshold: float = 92.0) -> bool:
     """Return whether an extracted quote appears in the text the model saw.
 
@@ -49,7 +53,13 @@ def quote_in_page(quote: str, page: str, threshold: float = 92.0) -> bool:
         return False
     if q in p:
         return True
-    return fuzz.partial_ratio(q, p) >= threshold
+    if fuzz.partial_ratio(q, p) < threshold:
+        return False
+    # a fuzzy match must not change a figure (4,8 -> 8,4, 2023 -> 2021) or its scale (Mio -> Mrd)
+    q, p = (re.sub(r"(?<=\d)\s+(?=[.,'’\d])|(?<=[.,'’])\s+(?=\d)", "", s) for s in (q, p))  # "4, 8" -> "4,8"
+    if not all(re.search(rf"(?<!\d){re.escape(n)}(?!\d)", p) for n in _NUM.findall(q)):
+        return False
+    return set(_SCALE.findall(q)) <= set(_SCALE.findall(p))
 
 
 @dataclass

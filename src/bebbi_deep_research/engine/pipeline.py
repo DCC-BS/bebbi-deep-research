@@ -211,8 +211,10 @@ class PipelineEngine:
             date = str(data.get("date") or "") if isinstance(data, dict) else ""
             if sources is not None:  # MCP: the item's own URL, title and date, never the endpoint
                 src = sources.get(str(f.get("source", "")).strip("[] "))
-                if src is None:
-                    src = next((s for s in sources.sources.values() if s.url and str(f["quote"])[:60] in s.text), None)
+                if src is None or not quote_in_page(str(f["quote"]), src.text):
+                    src = next(
+                        (s for s in sources.sources.values() if s.url and quote_in_page(str(f["quote"]), s.text)), src
+                    )
                 if src is not None:
                     card_url, card_title, date = src.url, src.title, src.date or date
             if led.add_card(sq.id, card_url, card_title, str(f["quote"])[:600], str(f["finding"]), kind, date=date):
@@ -427,13 +429,13 @@ class PipelineEngine:
     def _card_ev(self, card: Card) -> Evidence:
         ev = self._evs.get(card.id)
         if ev is None:
-            ev = self._evs[card.id] = Evidence(card.quote + " " + card.finding + " " + card.title + " " + card.date)
+            ev = self._evs[card.id] = Evidence(card.quote + " " + card.title + " " + card.date)
         return ev
 
     async def _verify(self, text: str, led: Ledger, stats: dict, entail: bool) -> str:
         """Check the citations of a written part against the numbers of the cited cards.
 
-        v2 behaviour plus a tolerant number check (decimal comma, thousands separators, dates, rounding).
+        A tolerant number check (decimal comma, thousands separators, dates, rounding).
         A failed check removes the citation, the sentence stays; only a cited sentence whose numbers occur in
         no card at all is dropped (reliable signal). A number found in another card re-points the citation.
         """
