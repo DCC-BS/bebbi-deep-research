@@ -257,6 +257,20 @@ _CANTON_NAMES = {
 }
 
 
+_CANTONAL_NR = re.compile(r"\b(SG|SGS|LS|BSG|SRL|SAR|BGS|sGS)[ -](?:Nummer:\*\*\s*)?(\d{1,3}(?:\.\d+)+)")
+_BS_LAW_URL = re.compile(r"gesetzessammlung\.bs\.ch/(?:data|app/de/texts_of_law)/(\d{1,3}(?:\.\d+)+)")
+
+
+def cantonal_numbers(text: str, url: str = "") -> dict[str, str]:
+    """Return the cantonal law numbers in a text and a source URL, mapped to their collection prefix."""
+    out: dict[str, str] = {}
+    for m in _CANTONAL_NR.finditer(text):
+        out.setdefault(m.group(2), m.group(1))
+    if m := _BS_LAW_URL.search(url):
+        out.setdefault(m.group(1), "SG")
+    return out
+
+
 def cantonal_labels(text: str, canton: str | None = None) -> str:
     """Rewrite 'SR <nr>' for cantonal enactments in law-tool output.
 

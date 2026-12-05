@@ -15,15 +15,15 @@ from pydantic_ai import UnexpectedModelBehavior
 
 from . import own as O
 from . import prompts as P
-from .chat import INTENTS, ChatTurns
-from .config import Budget, Preset
+from .chat import ChatTurns
+from .config import INTENTS, Budget, Preset
 from .context import EngineContext, Result, today
 from .house_style import report_house_style
 from .ledger import Card, Ledger, SubQ, quote_in_page
 from .llm import ToolBudget, budgeted_tools
 from .pii import PiiBlocked
 from .sources import Registry, mcp_to_sources
-from .text import Evidence, checked_numbers, distinctive, fix_sr_labels, split_units, unsupported
+from .text import Evidence, cantonal_numbers, checked_numbers, distinctive, fix_sr_labels, split_units, unsupported
 from .tools import NoEvidenceError, domain, domain_match, focus
 
 logger = get_logger(__name__)
@@ -670,12 +670,8 @@ class PipelineEngine:
         report = self._resolve(sections, led, plan)
         cantonal = {}
         for c in led.cards.values():
-            for m in re.finditer(
-                r"\b(SG|SGS|LS|BSG)[ -](?:Nummer:\*\*\s*)?(\d{1,3}(?:\.\d+)+)", c.quote + " " + c.title
-            ):
-                cantonal.setdefault(m.group(2), m.group(1))
-            if m := re.search(r"gesetzessammlung\.bs\.ch/(?:data|app/de/texts_of_law)/(\d{1,3}(?:\.\d+)+)", c.url):
-                cantonal.setdefault(m.group(1), "SG")
+            for nr, prefix in cantonal_numbers(c.quote + " " + c.title, c.url).items():
+                cantonal.setdefault(nr, prefix)
         report = fix_sr_labels(report, cantonal)
         if plan["language"] == "de":
             report = report.replace("ß", "ss")

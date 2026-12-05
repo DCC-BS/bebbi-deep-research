@@ -16,7 +16,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from urllib.parse import urlparse
 
-from .text import Evidence, cantonal_labels
+from .text import Evidence, cantonal_labels, cantonal_numbers
 
 URL_KEYS = ("citation_url", "pdf_url", "url_ges", "url", "portal_url", "link", "html_url")
 TITLE_KEYS = ("titel_ges", "titel_dok", "title", "titel", "name", "bezeichnung")
@@ -95,12 +95,8 @@ class Registry:
         self.sources[s.id] = s
         if key:
             self._by_url[key] = s.id
-        for m in re.finditer(
-            r"\b(SG|SGS|LS|BSG|SRL|SAR|BGS|sGS)[ -](?:Nummer:\*\*\s*)?(\d{1,3}(?:\.\d+)+)", text + " " + title
-        ):
-            self.cantonal_numbers.setdefault(m.group(2), m.group(1))
-        if m := re.search(r"gesetzessammlung\.bs\.ch/(?:data|app/de/texts_of_law)/(\d{1,3}(?:\.\d+)+)", url):
-            self.cantonal_numbers.setdefault(m.group(1), "SG")
+        for nr, prefix in cantonal_numbers(text + " " + title, url).items():
+            self.cantonal_numbers.setdefault(nr, prefix)
         return s
 
     def get(self, sid: str) -> Source | None:

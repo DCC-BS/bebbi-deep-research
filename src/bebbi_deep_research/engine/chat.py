@@ -5,13 +5,11 @@ import re
 
 from . import own as O
 from . import prompts as P
-from .config import Budget, Preset
+from .config import INTENTS, Budget, Preset
 from .context import today
 from .llm import LLM
 from .pii import PiiBlocked
 from .tools import Tools, domain
-
-INTENTS = ("primary", "data", "secondary")
 
 
 def own_for(own: "O.OwnSources | None", preset: Preset) -> "O.OwnSources | None":
