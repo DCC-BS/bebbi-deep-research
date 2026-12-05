@@ -208,7 +208,9 @@ def _json_sources(server, tool, args, data, reg, endpoint, kind, context, max_ch
         children = {k: walk(v, title or parent_title) for k, v in node.items()}
         if url:
             flat = {k: v for k, v in node.items() if not isinstance(v, (list, dict))}
-            src = reg.add(url, title, kind, json.dumps(node, ensure_ascii=False)[:6000], _item_date(flat))
+            src = reg.add(
+                url, title, kind, json.dumps(node, ensure_ascii=False, separators=(",", ":"))[:6000], _item_date(flat)
+            )
             added.append(src)
             return {"source": src.id, **children}
         return children
@@ -220,7 +222,7 @@ def _json_sources(server, tool, args, data, reg, endpoint, kind, context, max_ch
             ds = str(args["dataset_id"])
             url = f"https://data.bs.ch/explore/dataset/{ds}/"
             title = context.get("datasets", {}).get(ds) or f"data.bs.ch Datensatz {ds}"
-        text = json.dumps(data, ensure_ascii=False)
+        text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         src = reg.add(url, title, kind, text[:20000], _item_date(data) if isinstance(data, dict) else "")
         added.append(src)
         body = f"[{src.id}] {src.title}{' (' + url + ')' if url else ''}\n{_compact(data, max_chars)}"
