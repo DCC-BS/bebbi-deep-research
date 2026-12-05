@@ -171,3 +171,15 @@ def test_nested_or_escaped_brackets_do_not_render_as_image_or_foreign_link():
             assert t.type != "image", (text, out)
             assert t.type != "link_open" or t.attrs.get("href") == ok, (text, out)
     assert sanitize_markdown(f"Siehe [1] und [Quelle]({ok}).", {ok}) == f"Siehe [1] und [Quelle]({ok})."
+
+
+def test_source_dates_that_are_no_dates_are_dropped():
+    """A page's meta date reaches the chat as "Stand"; markup in it must not render (e.g. a remote image)."""
+    report = (
+        "# T\n\nA [1]. B [2].\n\n## Quellen\n\n"
+        "[1] A. https://a.ch/x (Stand ![](https://evil.example/p.png); abgerufen am [x](https://evil.example))\n"
+        "[2] B. https://b.ch/y (Stand 1. Juni 2024; abgerufen am 2026-10-09)\n"
+    )
+    a, b = build_sources(report)
+    assert (a["stand"], a["fetched"]) == ("", "") and "evil" not in ui_markdown(report, [a, b])
+    assert (b["stand"], b["fetched"]) == ("1. Juni 2024", "2026-10-09")

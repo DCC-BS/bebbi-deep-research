@@ -129,6 +129,14 @@ def _when(inner: str) -> tuple[str, str]:
     return stand, fetched
 
 
+_DATE = re.compile(r"(?=.*\d)(?!.*//)[0-9A-Za-zÄÖÜäöüßéèàô.,:/+\-–'’° ]{1,40}")
+
+
+def _date_only(value: str) -> str:
+    """A "Stand" or retrieval date as written, or "" when it does not look like one (it comes from a web page)."""
+    return value if _DATE.fullmatch(value) else ""
+
+
 def _ledger_lookup(ledger: dict | None) -> tuple[dict, dict]:
     """(by key, by key) -> (kind, quote): key is the URL, or `title:<title>` for sources without a public URL."""
     kinds: dict[str, str] = {}
@@ -159,7 +167,7 @@ def build_sources(report: str, ledger: dict | None = None) -> list[dict]:
             continue
         n, title, where, inner = int(m.group(1)), m.group(2).strip(), clean_text(m.group(3)), clean_text(m.group(4))
         url = where if where.startswith("http") else ""
-        stand, fetched = _when(inner)
+        stand, fetched = (_date_only(x) for x in _when(inner))
         key = url or f"title:{title}"
         quote = quotes.get(key) or next(
             (q for k, q in quotes.items() if k.startswith("title:") and k[6:].startswith(title[:60])), ""
@@ -207,7 +215,11 @@ def ui_markdown(report: str, sources: list[dict]) -> str:
                 else f"dated {s['stand']}"
                 if s["stand"]
                 else "",
-                f"abgerufen am {s['fetched']}" if heading == "Quellen" else f"accessed {s['fetched']}",
+                ""
+                if not s["fetched"]
+                else f"abgerufen am {s['fetched']}"
+                if heading == "Quellen"
+                else f"accessed {s['fetched']}",
             )
             if x
         )
