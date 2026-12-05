@@ -512,7 +512,7 @@ class PipelineEngine:
                 stats[f"removed_{verdict}"] = stats.get(f"removed_{verdict}", 0) + 1
             if u.lstrip().startswith("|"):  # table row: keep the row, mark the cell
                 cur[ui] = u.replace(tag, " (nicht belegt)" if self._de else " (no evidence)", 1)
-            else:  # v2: the citation goes, the sentence stays
+            else:  # the citation goes, the sentence stays
                 cur[ui] = u.replace(tag, "", 1)
         for u, new in zip(units, cur, strict=True):
             if new != u:
@@ -687,17 +687,11 @@ class PipelineEngine:
                 "runtime_s": round(time.time() - started, 1),
             }
         )
-        u = self.llm.usage
         await self.ctx.emit("status", "Bericht fertig")
         return Result(
             report=report,
             plan=plan,
             ledger=led.to_dict(),
-            usage={
-                "calls": u.calls,
-                "prompt_tokens": u.prompt_tokens,
-                "completion_tokens": u.completion_tokens,
-                "by_step": u.by_step,
-            },
+            usage=self.llm.usage.as_dict(),
             stats=stats,
         )

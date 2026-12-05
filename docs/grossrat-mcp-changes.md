@@ -8,21 +8,9 @@ of 2026-10-09 (v4 runs of the German set in [deep-research-evaluation](https://g
 The server already does the most important thing well: every Geschäft and document comes with a public URL
 (`url`, `citation_url`, `pdf_url`) and a date, so the agent cites grosserrat.bs.ch documents directly.
 
-## 1. Legislature periods (highest value)
+## 1. Legislature periods (done)
 
-**Observed.** Questions such as "Welche Geschäfte hat der Grosse Rat in der laufenden Legislatur behandelt?"
-(test task DE-G3) need the start and end of the current legislature. No tool returns it. The agent guessed
-"seit 2022" or "seit Oktober 2022" in 3 of 4 runs; the judge scored the task 30–52% in those runs and 78% in
-the one run that found the period. A prompt rule did not help (tested, 3 repeats).
-
-**Change.**
-- `get_corpus_stats` returns `legislaturen: [{name: "2025–2029", start: "2025-02-01", end: "2029-01-31",
-  current: true}, ...]` (dates from the Parlamentsdienst).
-- `find_geschaefte` and `search_documents` accept `legislatur` ("2025–2029" or "current") as a filter, which
-  the server turns into `since`/`until`.
-
-**Test.** `find_geschaefte(queries=["Digitalisierung"], legislatur="current")` returns only items with
-`beginn_ges` or a document inside the current period.
+`get_corpus_stats` lists the periods; the server accepts `legislatur='current'`.
 
 ## 2. Default list size
 

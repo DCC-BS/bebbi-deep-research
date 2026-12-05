@@ -54,6 +54,15 @@ class Usage:
         """Prompt plus completion tokens."""
         return self.prompt_tokens + self.completion_tokens
 
+    def as_dict(self) -> dict:
+        """The usage as stored with a result."""
+        return {
+            "calls": self.calls,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "by_step": self.by_step,
+        }
+
     def add(self, step: str, usage: RunUsage) -> None:
         """Count the usage of one agent run under `step`."""
         self.calls += usage.requests

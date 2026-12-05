@@ -84,6 +84,11 @@ async def precheck(gliner: Gliner, request: PrecheckRequest, *, max_files: int |
     return {"status": "found" if findings else "clean", "findings": findings}
 
 
+def is_own_only(stored: str | None) -> bool:
+    """Whether a stored privacy record (JSON) asks for "documents only"."""
+    return bool((json.loads(stored or "null") or {}).get("own_only"))
+
+
 def record(privacy: PrivacyRequest | None, prior: str | None = None) -> dict | None:
     """The stored privacy record: the request's, with `own_only` kept from the draft (a submit never relaxes it)."""
     before = json.loads(prior or "null") or {}

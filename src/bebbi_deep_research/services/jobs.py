@@ -24,6 +24,7 @@ from bebbi_deep_research.services.privacy import (
     attach_blocked_note,
     blocked_note,
     blocked_stats,
+    is_own_only,
     make_gate,
     pii_settings,
 )
@@ -37,7 +38,6 @@ from bebbi_deep_research.services.report import (
 from bebbi_deep_research.utils.app_config import AppConfig
 
 logger = get_logger(__name__)
-LIVE = ("starting", "running")
 MAX_ATTEMPTS = 3  # a job that was interrupted (pod killed, stalled) this often is given up with an error
 FINISHED = ("done", "error", "cancelled")
 CANCELLED_TEXT = "Die Recherche wurde abgebrochen. Es wird kein Bericht erstellt."
@@ -391,7 +391,7 @@ class JobRunner:
             logger.info("job started", preset=job["preset"], depth=job["depth"])
             agent = self.make_agent(job_id, on_event)
             own = to_engine(json.loads(job.get("own_sources") or "null"), self.settings, self.http_factory)
-            own_only = bool((json.loads(job.get("privacy") or "null") or {}).get("own_only"))
+            own_only = is_own_only(job.get("privacy"))
             async with asyncio.timeout(self.settings.job_timeout_seconds):
                 res = await agent.run(
                     job["task"],
@@ -511,7 +511,7 @@ class JobRunner:
                 "style": parts[1] if name.startswith(MIX + ":") and len(parts) > 1 else None,
                 "web": getattr(preset, "web", None),
                 "own_mode": getattr(preset, "own_sources", None),
-                "own_only": bool((json.loads(job.get("privacy") or "null") or {}).get("own_only")) or None,
+                "own_only": is_own_only(job.get("privacy")) or None,
                 "mcp_servers": "+".join(sorted(preset.mcp)) if preset else None,
                 "mcp_count": len(preset.mcp) if preset else None,
                 "own_files": len(own.get("files") or []) if isinstance(own, dict) else 0,

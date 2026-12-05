@@ -1,12 +1,12 @@
 """Own sources in the engine (research_agent/own.py): tools with a fake retrieval, source kinds, only/prefer/off, both engines."""
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from bebbi_deep_research.engine import ResearchAgent, load_config
 from bebbi_deep_research.engine.ledger import Ledger, SubQ
+from bebbi_deep_research.engine.llm import Usage
 from bebbi_deep_research.engine.own import (
     OwnCollection,
     OwnFile,
@@ -56,7 +56,7 @@ class FakeLLM:
 
     def __init__(self, turns=(), json_out=None):
         self.turns, self.calls, self.json_out, self.prompts = list(turns), [], json_out or {}, []
-        self.usage = SimpleNamespace(total=0, calls=0, prompt_tokens=0, completion_tokens=0, by_step={})
+        self.usage = Usage()
 
     async def embed(self, texts):
         return [[t.lower().count(w) for w in VOCAB] for t in texts]

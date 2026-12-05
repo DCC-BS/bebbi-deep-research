@@ -34,7 +34,6 @@ PASSAGE_CHARS = 6000  # what one read_upload / pipeline extraction sees of a lon
 OUT_CHARS = 9000  # cap of one knowledge_search result
 CHUNK = 1200
 OWN_TOOLS = ("read_upload", "knowledge_search")
-MODES = ("prefer", "only", "off")
 
 logger = get_logger(__name__)
 

@@ -71,7 +71,7 @@ class Ledger:
     fetched: set[str] = field(default_factory=set)
     queries: list[str] = field(default_factory=list)
     gaps: dict[str, str] = field(default_factory=dict)  # subq id -> missing info (from reflection)
-    trail: list[dict] = field(default_factory=list)  # evidence trail (O3)
+    trail: list[dict] = field(default_factory=list)  # evidence trail
     mcp_seen: set[str] = field(default_factory=set)  # tool+args already called (dedupe)
 
     def log(self, kind: str, **data) -> None:

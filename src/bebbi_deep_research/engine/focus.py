@@ -9,6 +9,7 @@ re-points or removes citations and builds the source list with Stand.
 import asyncio
 import re
 import time
+from collections import Counter
 from typing import ClassVar
 
 from dcc_backend_common.logger import get_logger
@@ -254,32 +255,19 @@ class FocusEngine:
             {
                 "runtime_s": round(time.time() - started, 1),
                 "engine": "focus",
-                "tools_used": _count(t["tool"] for t in trail),
+                "tools_used": dict(Counter(t["tool"] for t in trail)),
                 "mcp_errors": dict(self.ctx.mcp.errors),
                 "tool_errors": dict(getattr(self.tools, "errors", {})),
             }
         )
-        u = self.llm.usage
         await self.ctx.emit("status", "Bericht fertig")
         return Result(
             report=report,
             plan=plan or {},
             ledger={"sources": reg.to_list(), "trail": trail, "draft": final},
-            usage={
-                "calls": u.calls,
-                "prompt_tokens": u.prompt_tokens,
-                "completion_tokens": u.completion_tokens,
-                "by_step": u.by_step,
-            },
+            usage=self.llm.usage.as_dict(),
             stats=stats,
         )
-
-
-def _count(items) -> dict:
-    out: dict = {}
-    for i in items:
-        out[i] = out.get(i, 0) + 1
-    return out
 
 
 # -------------------------------------------------------------------- citations

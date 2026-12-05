@@ -53,6 +53,7 @@ def test_enums(tmp_path):
 
     msg = _error(tmp_path, change)
     assert "presets.grossrat.engine" in msg and "presets.grossrat.own_sources" in msg
+    assert "unknown engine 'fokus'" in msg
     assert "presets.grossrat.language" in msg
 
 

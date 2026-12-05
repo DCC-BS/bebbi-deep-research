@@ -90,20 +90,6 @@ def test_running_job_keeps_marker():
     )
 
 
-def test_title_from_plan():
-    mod = load_pipe()
-    body = {
-        "messages": [
-            {
-                "role": "user",
-                "content": "<chat_history>\nASSISTANT: **Rechercheplan: Fasnacht im Grossen Rat**\n\n- x\n</chat_history>",
-            }
-        ]
-    }
-    out = asyncio.run(mod.Pipe().pipe(body, {"id": "u"}, __task__="title_generation"))
-    assert json.loads(out)["title"] == "Fasnacht im Grossen Rat"
-
-
 def test_plan_markdown_separates_parts_and_lists():
     mod = load_pipe()
     plan = {

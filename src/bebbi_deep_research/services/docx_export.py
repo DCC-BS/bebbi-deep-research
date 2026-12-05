@@ -418,11 +418,6 @@ def add_markdown(
     end_list()
 
 
-def kind_label(kind: str, de: bool = True) -> str:
-    """Return the display label of a source kind."""
-    return source_label(kind, de)
-
-
 def add_sources(doc, sources: list[dict], L: dict):
     """Add the numbered source list with hyperlinks, Stand and retrieval date."""
     doc.add_heading(L["sources"], level=1)
@@ -445,7 +440,7 @@ def add_sources(doc, sources: list[dict], L: dict):
             for x in (
                 f"{L['stand']} {s['stand']}" if s["stand"] else "",
                 f"{L['fetched']} {s['fetched']}" if s["fetched"] else "",
-                f"{L['kind']}: {kind_label(s['kind'], L is LABELS['de'])}" if s.get("kind") else "",
+                f"{L['kind']}: {source_label(s['kind'], L is LABELS['de'])}" if s.get("kind") else "",
             )
             if x
         )

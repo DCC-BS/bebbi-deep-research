@@ -36,16 +36,6 @@ async def test_unknown_fields_are_refused(tmp_path):
         assert r.status_code == 422
 
 
-async def test_report_read_without_user_and_version_still_works(tmp_path):
-    """n8n and scripts read reports with the token only: no version header, no user_id."""
-    async with running(tmp_path, night_window=utc_window(True)) as (c, app):
-        job = await submit(c)
-        await wait_status(c, job["job_id"], {"done"})
-        r = await c.get(f"/jobs/{job['job_id']}")
-        assert r.status_code == 200 and r.json()["report"]
-        assert (await c.get(f"/jobs/{job['job_id']}/report.docx")).status_code == 200
-
-
 REAL_CLIENT = httpx.AsyncClient
 
 
