@@ -559,7 +559,7 @@ class JobRunner:
         text, and checks itself that the chat belongs to `user_id` and that the message was queued by the pipe for this
         job (no admin key is involved: since Open WebUI 0.12 an admin cannot write into other users' chats). Retried 3
         times; the outcome is stored in jobs.delivery (a failed delivery is tried again later, see _sweep_deliveries).
-        The pipe returns the report on the next message anyway.
+        If the delivery failed, the pipe returns the report on the next message.
         """
         s = self.settings
         if not (

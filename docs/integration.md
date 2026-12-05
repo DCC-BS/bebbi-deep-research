@@ -64,7 +64,7 @@ Or in the UI: Admin Panel, Functions, "+", paste `pipe/deep_research.py` (and `p
 | `SERVICE_URL` | `http://bebbi-deep-research:8088` | base URL of the service (cluster-internal service name, include the namespace if needed) |
 | `SERVICE_TOKEN` | empty | must equal `RA_TOKEN` |
 | `DEFAULT_DEPTH` | `standard` | `quick`, `standard`, `deep`; the user can say "schnell" or "gründlich" in the question |
-| `DECISION_MINUTES` | `30` | how long the approve/change/discard card waits; no answer counts as no |
+| `DECISION_MINUTES` | `4` | how long a card waits for the user; Open WebUI ends a card after 240 s at most; no answer starts nothing |
 | `POLL_SECONDS` | `10` | wait between checks whether the service has delivered a finished report (max 2 s per check) |
 | `PRESETS` | `rechtsrecherche:Recht,grossrat:Grosser Rat,statistik:Statistik,verwaltung_web:Verwaltung,web_survey:Web,dokumente:Eigene Dokumente` | `preset:label` pairs offered in the preset card, in this order; preset names must exist in `presets.yaml` |
 | `PRESET_MODELS` | `false` | also list one model per preset ("Deep Research · Recht", ...), which skip the preset card |
@@ -181,9 +181,9 @@ The manifold creates the model "Deep Research" (`bebbi_deep_research.auto`) auto
    dialog Open WebUI v0.11 uses for its `ask_user` tool), in the same turn: **Freigeben** queues the job for the night
    window, **Ändern** opens an input dialog for the change, the plan is edited and the card shown again (max 3 changes,
    then only Freigeben/Verwerfen), **Verwerfen** ends without a job. The card has no free-text option, so nothing is
-   interpreted. No answer (card cancelled, closed after `DECISION_MINUTES`, browser gone) counts as no: no job runs and
-   the plan is not kept; the user starts over by asking again. Clients without a browser session (n8n, plain API calls
-   through Open WebUI) are out of scope: they get no card and therefore never start a job.
+   interpreted. No answer (card cancelled, closed after `DECISION_MINUTES`, browser gone) starts no job; the plan
+   stays in the state marker, so the next message approves ("freigeben"), discards ("abbrechen") or changes it.
+   Clients without a browser session (n8n, plain API calls through Open WebUI) are out of scope: they get no card and therefore never start a job.
 3. For now every job runs in the night window; starting right away is not offered (the service still accepts
    `when=now` for its own API). The message says the job is queued. When the job finishes, the service replaces the
    assistant message content with the report.
@@ -198,8 +198,8 @@ After a delivery the marker is gone (the report replaces the message), so the ne
 is acceptable: the report is the end of a research, and a follow-up question becomes a new task (the pipe asks
 clarifying questions or shows a plan). A follow-up that asks about the report content is not answered from the report;
 users should use a normal model for that. Making the delivered message carry a "finished" marker would only make the
-pipe answer the next message with the same report again, so we left it out. The same holds for a report that the pipe
-returns itself (later message, fallback above): it carries no marker either.
+pipe answer the next message with a pointer to the report instead of a new research, so we left it out. The same holds
+for a report that the pipe returns itself (later message, fallback above): it carries no marker either.
 
 ### How the pipe and the delivery fit Open WebUI v0.11.4, v0.12.3, v0.12.4, v0.12.5, v0.13.3, v0.13.4 and v0.13.5 (found in the end-to-end test)
 

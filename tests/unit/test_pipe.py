@@ -216,8 +216,8 @@ def test_report_gets_one_source_event_per_source_in_order_and_the_word_file():
     assert events.index(sources[-1]) < events.index(files[0])  # sources first, the file after the text is ready
 
 
-def test_sources_are_not_emitted_again_when_the_service_delivered_them():
-    """The service writes the report with the admin key as well (delivery ok): then the sources are on the message already."""
+def test_a_delivered_report_is_pointed_to_not_repeated():
+    """The service wrote report and sources into the job's message (delivery ok): a later turn points there."""
     mod = load_pipe()
     seen = {"n": 0}
     done = {**DONE, "id": "j1", "delivery": None}
@@ -244,9 +244,7 @@ def test_sources_are_not_emitted_again_when_the_service_delivered_them():
 
     pipe._download, mod.store_user_file = download, store
     out = asyncio.run(pipe._publish(done, emit, {"id": "u"}, object()))
-    assert out == DONE["ui_report"] and [e["type"] for e in events] == [
-        "files"
-    ]  # waited for the delivery, kept only the file
+    assert out == mod.DELIVERED and [e["type"] for e in events] == ["files"]  # waited for the delivery, kept the file
 
 
 def test_failed_word_file_does_not_lose_the_report():
@@ -449,14 +447,23 @@ def test_card_change_edits_and_asks_again_then_discard():
     assert "verworfen" in out and "research-agent" not in out
 
 
-def test_card_without_answer_counts_as_no():
+def test_card_without_answer_starts_nothing_and_keeps_the_plan():
+    """Open WebUI ends a card after 240 s ("Event call timed out"); the plan stays for a typed freigeben."""
     mod = load_pipe()
-    for answer in ({"status": "cancelled", "answers": {}}, {"error": "Client session disconnected."}, None, _pick(7)):
+    answers = ({"status": "cancelled", "answers": {}}, {"error": "Event call timed out after 240s"}, None, _pick(7))
+    for answer in answers:
         pipe, calls, asked, events, call, emit = _card_pipe(mod, [answer])
+        pipe.valves.DECISION_MINUTES = 30
         body = {"model": "x.grossrat", "messages": [{"role": "user", "content": "Frage"}]}
         out = asyncio.run(pipe.pipe(body, {"id": "u"}, emit, "c1", "m1", __event_call__=call))
-        assert "Keine Freigabe" in out and "research-agent" not in out
+        assert asked[0]["data"]["timeout_ms"] == 240_000
+        assert "Keine Freigabe" in out and "freigeben" in out
+        assert mod._state([{"role": "assistant", "content": out}, {"role": "user"}])["draft"] == "d1"
         assert not any(c[1] == "/jobs" for c in calls)
+    pipe, calls, *_ = _card_pipe(mod, [])  # no browser session (API client, n8n): no card, no plan kept
+    out = asyncio.run(pipe.pipe(body, {"id": "u"}))
+    assert "Keine Freigabe" in out and "research-agent" not in out
+    assert not any(c[1] == "/jobs" for c in calls)
 
 
 def test_card_change_dialog_cancelled_returns_to_the_choice_and_no_change_after_three_edits():
