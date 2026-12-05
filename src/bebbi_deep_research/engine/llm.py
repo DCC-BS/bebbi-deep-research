@@ -170,7 +170,7 @@ class RoleAgent(BaseAgent[None, str]):
         chosen = self._model_override or model
         if self._limiter is not None:
             chosen = ConcurrencyLimitedModel(chosen, self._limiter)
-        return Agent(model=chosen, output_type=str)
+        return Agent(model=chosen, output_type=str, retries={"tools": 3})
 
     async def complete(
         self,

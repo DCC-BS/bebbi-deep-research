@@ -119,6 +119,24 @@ async def test_tool_loop_skips_calls_over_budget_and_asks_for_the_final_answer()
     assert SKIPPED in returns and llm.usage.by_step["focus"] > 0
 
 
+async def test_two_malformed_tool_calls_in_a_row_do_not_end_the_run():
+    async def dispatch(name, args):
+        return "ok"
+
+    spec = {
+        "type": "function",
+        "function": {
+            "name": "search",
+            "description": "search",
+            "parameters": {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]},
+        },
+    }
+    llm = ScriptedLLM([say(calls=[("serch", {"q": "a"})]), say(calls=[("serch", {"q": "a"})]), say("Ende")])
+    budget = ToolBudget(max_calls=5)
+    out = await llm.run_tools("think", "s", "u", budgeted_tools([spec], dispatch, budget), "focus", budget=budget)
+    assert out == "Ende"
+
+
 async def test_tool_loop_without_any_answer_raises():
     llm = ScriptedLLM([say(""), say(""), say(""), say(""), say("")])
     with pytest.raises(UnexpectedModelBehavior):
