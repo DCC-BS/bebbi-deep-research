@@ -981,7 +981,7 @@ class Pipe:
             task_text = _decode(found.group(1)).get("task", "") if found else ""
             task_text = task_text if isinstance(task_text, str) else ""
             # plan state: the title of the plan (rendered escaped, see _plain)
-            plan_title = re.search(r"\*\*Rechercheplan: ((?:\\.|[^*])+?)\*\*", prompt)
+            plan_title = re.search(r"\*\*Rechercheplan: ((?:\\.|[^*\\])+?)\*\*", prompt)
             shown = re.sub(r"\\(.)", r"\1", plan_title.group(1)) if plan_title else ""
             title = " ".join((task_text or shown).split())[:50] or "Deep Research"
             return json.dumps({"title": title}, ensure_ascii=False)
