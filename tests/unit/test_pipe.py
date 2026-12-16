@@ -861,6 +861,13 @@ def test_plan_from_the_llm_cannot_load_images_or_links():
     assert json.loads(out)["title"] == "Fasnacht *2026*"
 
 
+def test_chat_title_task_answers_at_once_on_a_long_run_of_escapes():
+    """A prompt with many escapes and no closing ** once made the title pattern backtrack for minutes."""
+    prompt = "**Rechercheplan: " + "\\)" * 5000
+    out = load_pipe().Pipe()._task_reply("title_generation", {"messages": [{"content": prompt}]})
+    assert json.loads(out)["title"] == "Deep Research"
+
+
 def test_clarifying_questions_from_the_llm_are_plain_text():
     mod = load_pipe()
     pipe = mod.Pipe()
